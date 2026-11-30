@@ -1,53 +1,46 @@
 import { etiquetaFecha, fechaEnZona, fechaLarga, horaCorta } from "@/lib/datos/fechas";
 import { porHoraDelDia, porPrioridad } from "@/lib/datos/orden-tareas";
-import { proximaDeRutinas, type RutinaLlamada } from "@/lib/datos/proxima-llamada";
 import type { Tarea } from "@/lib/datos/tipos";
 import { partesEnZona } from "@/lib/programacion/horarios";
 
 /**
- * Lo que muestra el widget del teléfono: la próxima llamada y las tareas de
- * hoy, con las mismas reglas que la pantalla Hoy. Lógica pura: recibe los datos
- * y la hora, no lee la base ni el reloj.
+ * Lo que muestra el widget del teléfono (diseño «Agenda», elegido el 30/11/2026):
+ * las tareas de hoy, primero las que tienen hora y por hora, y lo que se
+ * venció. Las tareas de hoy y las vencidas son las mismas de la pantalla Hoy.
+ * Lógica pura: recibe los datos y la hora, no lee la base ni el reloj.
  */
 
 export type TareaParaResumen = Pick<
   Tarea,
   "title" | "status" | "priority" | "due_date" | "plan_fecha" | "plan_hora" | "sort_order" | "completed_at"
->;
-
-export type SesionParaResumen = { scheduled_at: string | null; status: string; focus: string | null };
+> & { proyecto: string | null };
 
 export type ResumenWidget = {
-  /** «lunes 30 de noviembre» */
-  hoy: string;
-  proxima: {
-    hora: string;
-    foco: string | null;
-    /** «hoy», «mañana», «mié 2»… */
-    cuando: string;
-    /** Ya llegó la hora: el Agente está llamando. */
-    sonando: boolean;
-  } | null;
-  /** Las de hoy en el orden de la pantalla Hoy, hasta `MAXIMO_TAREAS`. */
-  tareas: { titulo: string; hora: string | null }[];
+  /** «Lunes 30» */
+  dia: string;
+  /** «de noviembre» */
+  mes: string;
+  /** Las vencidas, de la más vieja a la más nueva, hasta `MAXIMO_VENCIDAS`. */
+  vencidas: { titulo: string; proyecto: string | null; fecha: string }[];
+  totalVencidas: number;
+  /** Las de hoy: primero las que tienen hora (por hora), después el resto en el orden de Hoy. Hasta `MAXIMO_TAREAS`. */
+  tareas: { titulo: string; proyecto: string | null; hora: string | null }[];
   /** Cuántas hay para hoy en total (la lista puede venir cortada). */
   paraHoy: number;
-  vencidas: number;
+  /** La primera de hoy con hora que todavía no pasó. */
+  siguiente: { titulo: string; hora: string } | null;
   hechasHoy: number;
 };
 
 export const MAXIMO_TAREAS = 8;
+export const MAXIMO_VENCIDAS = 3;
 
 export function armarResumen({
   tareas,
-  sesiones,
-  rutinas,
   zona,
   ahora,
 }: {
   tareas: TareaParaResumen[];
-  sesiones: SesionParaResumen[];
-  rutinas: RutinaLlamada[];
   zona: string;
   ahora: Date;
 }): ResumenWidget {
@@ -55,55 +48,33 @@ export function armarResumen({
   const hoy = local.fecha;
 
   const abiertas = tareas.filter((t) => t.status !== "hecha").sort(porPrioridad);
-  const vencidas = abiertas.filter((t) => t.due_date !== null && t.due_date < hoy);
+  const vencidas = abiertas
+    .filter((t) => t.due_date !== null && t.due_date < hoy)
+    .sort((a, b) => (a.due_date as string).localeCompare(b.due_date as string));
   const deHoy = abiertas
     .filter((t) => !vencidas.includes(t) && (t.due_date === hoy || (t.plan_fecha !== null && t.plan_fecha <= hoy)))
     .sort(porHoraDelDia(hoy));
-  const hechasHoy = tareas.filter(
-    (t) => t.status === "hecha" && t.completed_at !== null && fechaEnZona(t.completed_at, zona) === hoy,
-  ).length;
+  const horaDe = (t: TareaParaResumen) => (t.plan_fecha === hoy && t.plan_hora ? horaCorta(t.plan_hora) : null);
+  const conHora = deHoy.filter((t) => horaDe(t) !== null);
+  const sinHora = deHoy.filter((t) => horaDe(t) === null);
+  const enOrden = [...conHora, ...sinHora];
+  const siguiente = conHora.find((t) => (horaDe(t) as string) >= local.hora) ?? null;
 
+  const [dia, ...resto] = fechaLarga(hoy).split(" ");
   return {
-    hoy: fechaLarga(hoy),
-    proxima: proximaLlamada(sesiones, rutinas, zona, ahora, local.fecha, local.hora),
-    tareas: deHoy.slice(0, MAXIMO_TAREAS).map((t) => ({
+    dia: `${dia.charAt(0).toUpperCase()}${dia.slice(1)} ${resto[0]}`,
+    mes: resto.slice(1).join(" "),
+    vencidas: vencidas.slice(0, MAXIMO_VENCIDAS).map((t) => ({
       titulo: t.title,
-      hora: t.plan_fecha === hoy && t.plan_hora ? horaCorta(t.plan_hora) : null,
+      proyecto: t.proyecto,
+      fecha: etiquetaFecha(t.due_date as string, hoy),
     })),
+    totalVencidas: vencidas.length,
+    tareas: enOrden.slice(0, MAXIMO_TAREAS).map((t) => ({ titulo: t.title, proyecto: t.proyecto, hora: horaDe(t) })),
     paraHoy: deHoy.length,
-    vencidas: vencidas.length,
-    hechasHoy,
-  };
-}
-
-/** Como el mosaico de Hoy: la llamada ya creada o, si todavía no hay, la que sale de las rutinas. */
-function proximaLlamada(
-  sesiones: SesionParaResumen[],
-  rutinas: RutinaLlamada[],
-  zona: string,
-  ahora: Date,
-  hoy: string,
-  horaAhora: string,
-): ResumenWidget["proxima"] {
-  const sesion = sesiones
-    .filter((s) => s.scheduled_at && (s.status === "programada" || s.status === "notificada"))
-    .sort((a, b) => (a.scheduled_at as string).localeCompare(b.scheduled_at as string))[0];
-  if (sesion?.scheduled_at) {
-    const cuando = new Date(sesion.scheduled_at);
-    const enZona = partesEnZona(cuando, zona);
-    return {
-      hora: enZona.hora,
-      foco: sesion.focus,
-      cuando: enZona.fecha === hoy ? "hoy" : etiquetaFecha(enZona.fecha, hoy).toLowerCase(),
-      sonando: sesion.status === "notificada" || cuando.getTime() - ahora.getTime() <= 60_000,
-    };
-  }
-  const deRutina = proximaDeRutinas(rutinas, hoy, horaAhora);
-  if (!deRutina) return null;
-  return {
-    hora: deRutina.hora,
-    foco: deRutina.foco,
-    cuando: deRutina.fecha === hoy ? "hoy" : etiquetaFecha(deRutina.fecha, hoy).toLowerCase(),
-    sonando: false,
+    siguiente: siguiente ? { titulo: siguiente.title, hora: horaDe(siguiente) as string } : null,
+    hechasHoy: tareas.filter(
+      (t) => t.status === "hecha" && t.completed_at !== null && fechaEnZona(t.completed_at, zona) === hoy,
+    ).length,
   };
 }

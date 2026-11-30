@@ -36,53 +36,59 @@ describe("resumen del widget", () => {
     plan_hora: null,
     sort_order: 0,
     completed_at: null,
+    proyecto: "Facultad",
     ...t,
   });
-  const rutina = { weekdays: [0, 1, 2, 3, 4, 5, 6], local_time: "16:30:00", focus: "Repaso breve del día", active: true };
 
-  it("arma las tareas de hoy como la pantalla Hoy, con lo vencido aparte", () => {
+  it("arma la agenda de hoy: primero lo que tiene hora, por hora, y lo vencido aparte", () => {
     const r = armarResumen({
       tareas: [
         tarea({ title: "Vence hoy", due_date: "2026-11-30", priority: 1 }),
+        tarea({ title: "A las 15", plan_fecha: "2026-11-30", plan_hora: "15:00:00", priority: 3 }),
         tarea({ title: "A las 9", plan_fecha: "2026-11-30", plan_hora: "09:00:00", priority: 3 }),
-        tarea({ title: "Vencida", due_date: "2026-11-27" }),
+        tarea({ title: "Vencida hace días", due_date: "2026-11-23", proyecto: "Kombucha" }),
+        tarea({ title: "Vencida ayer", due_date: "2026-11-29" }),
         tarea({ title: "Mañana", due_date: "2026-12-01" }),
         tarea({ title: "Hecha hoy", status: "hecha", due_date: "2026-11-30", completed_at: "2026-11-30T13:00:00Z" }),
         tarea({ title: "Hecha ayer", status: "hecha", completed_at: "2026-11-30T01:00:00Z" }), // 22:00 del 29 en Montevideo
       ],
-      sesiones: [],
-      rutinas: [rutina],
       zona: ZONA,
       ahora: AHORA,
     });
-    expect(r.hoy).toBe("lunes 30 de noviembre");
+    expect([r.dia, r.mes]).toEqual(["Lunes 30", "de noviembre"]);
     expect(r.tareas).toEqual([
-      { titulo: "A las 9", hora: "09:00" },
-      { titulo: "Vence hoy", hora: null },
+      { titulo: "A las 9", proyecto: "Facultad", hora: "09:00" },
+      { titulo: "A las 15", proyecto: "Facultad", hora: "15:00" },
+      { titulo: "Vence hoy", proyecto: "Facultad", hora: null },
     ]);
-    expect([r.paraHoy, r.vencidas, r.hechasHoy]).toEqual([2, 1, 1]);
-    expect(r.proxima).toEqual({ hora: "16:30", foco: "Repaso breve del día", cuando: "hoy", sonando: false });
+    // La más vieja primero; la de ayer dice «Ayer».
+    expect(r.vencidas).toEqual([
+      { titulo: "Vencida hace días", proyecto: "Kombucha", fecha: "23 nov" },
+      { titulo: "Vencida ayer", proyecto: "Facultad", fecha: "Ayer" },
+    ]);
+    expect([r.paraHoy, r.totalVencidas, r.hechasHoy]).toEqual([3, 2, 1]);
+    // A las 12 ya pasó la de las 9: lo próximo es la de las 15.
+    expect(r.siguiente).toEqual({ titulo: "A las 15", hora: "15:00" });
   });
 
-  it("la próxima llamada sale de la ya creada y, si no hay, de las rutinas", () => {
-    const base = { tareas: [], zona: ZONA, rutinas: [rutina] };
-    const sonando = armarResumen({
-      ...base,
-      sesiones: [{ scheduled_at: "2026-11-30T14:58:00Z", status: "notificada", focus: "Prueba" }],
+  it("sin nada con hora por delante, no hay «lo próximo»", () => {
+    const r = armarResumen({
+      tareas: [tarea({ title: "A las 9", plan_fecha: "2026-11-30", plan_hora: "09:00:00" }), tarea({ title: "Sin hora", due_date: "2026-11-30" })],
+      zona: ZONA,
       ahora: AHORA,
     });
-    expect(sonando.proxima).toMatchObject({ hora: "11:58", cuando: "hoy", sonando: true });
-    // Pasada la hora de la rutina de hoy, toca mañana.
-    const tarde = armarResumen({ ...base, sesiones: [], ahora: new Date("2026-11-30T21:00:00Z") });
-    expect(tarde.proxima).toMatchObject({ hora: "16:30", cuando: "mañana" });
-    expect(armarResumen({ ...base, rutinas: [], sesiones: [], ahora: AHORA }).proxima).toBeNull();
+    expect(r.siguiente).toBeNull();
+    expect(r.paraHoy).toBe(2);
   });
 
-  it("corta la lista y dice cuántas hay en total", () => {
+  it("corta las listas y dice cuántas hay en total", () => {
     const muchas = Array.from({ length: 12 }, (_, i) => tarea({ title: `T${i}`, due_date: "2026-11-30", sort_order: i }));
-    const r = armarResumen({ tareas: muchas, sesiones: [], rutinas: [], zona: ZONA, ahora: AHORA });
+    const viejas = Array.from({ length: 5 }, (_, i) => tarea({ title: `V${i}`, due_date: "2026-11-2" + i }));
+    const r = armarResumen({ tareas: [...muchas, ...viejas], zona: ZONA, ahora: AHORA });
     expect(r.tareas).toHaveLength(8);
     expect(r.paraHoy).toBe(12);
+    expect(r.vencidas).toHaveLength(3);
+    expect(r.totalVencidas).toBe(5);
   });
 });
 
@@ -105,8 +111,12 @@ function scriptableFalso(respuesta: { estado: number; cuerpo: unknown } | "sin_r
     });
 
   class Color {
-    constructor(public hex: string) {
+    constructor(
+      public hex: string,
+      public alfa = 1,
+    ) {
       if (!/^#[0-9a-f]{6}$/i.test(hex)) throw new Error(`Color inválido: ${hex}`);
+      if (!(alfa >= 0 && alfa <= 1)) throw new Error(`Transparencia inválida: ${alfa}`);
     }
     static dynamic(claro: Color, oscuro: Color) {
       if (!(claro instanceof Color) || !(oscuro instanceof Color)) throw new Error("Color.dynamic espera dos colores");
@@ -146,6 +156,9 @@ function scriptableFalso(respuesta: { estado: number; cuerpo: unknown } | "sin_r
     }
     layoutHorizontally() {}
     layoutVertically() {}
+    topAlignContent() {}
+    centerAlignContent() {}
+    bottomAlignContent() {}
     setPadding(...lados: number[]) {
       if (lados.length !== 4) throw new Error("setPadding lleva cuatro lados");
     }
@@ -214,17 +227,18 @@ describe("código del widget para Scriptable", () => {
   const codigo = (acento: { oscuro: string; claro: string } | null = null) =>
     guionScriptable({ direccion: "https://miagente.ejemplo", clave: CLAVE, acento });
   const resumen: ResumenWidget = {
-    hoy: "lunes 30 de noviembre",
-    proxima: { hora: "16:30", foco: "Repaso breve del día", cuando: "hoy", sonando: false },
+    dia: "Lunes 30",
+    mes: "de noviembre",
+    vencidas: [{ titulo: "Revisar la kombucha", proyecto: "Kombucha", fecha: "23 nov" }],
+    totalVencidas: 1,
     tareas: [
-      { titulo: "Estudiar análisis", hora: "09:00" },
-      { titulo: "Defensa del obligatorio", hora: null },
-      { titulo: "Ir a Infinit", hora: null },
-      { titulo: "Comprar pintura", hora: null },
-      { titulo: "Llamar al plomero", hora: null },
+      { titulo: "Defensa del obligatorio", proyecto: "Inteligencia Artificial", hora: "15:00" },
+      { titulo: "Estudiar IA", proyecto: "Inteligencia Artificial", hora: null },
+      { titulo: "Estudiar Análisis", proyecto: "Análisis de Datos", hora: null },
+      { titulo: "Ir a Infinit", proyecto: "Compras mensuales", hora: null },
     ],
-    paraHoy: 5,
-    vencidas: 1,
+    paraHoy: 4,
+    siguiente: { titulo: "Defensa del obligatorio", hora: "15:00" },
     hechasHoy: 0,
   };
 
@@ -237,22 +251,43 @@ describe("código del widget para Scriptable", () => {
       expect(r.pedidos).toEqual([
         expect.objectContaining({ url: "https://miagente.ejemplo/api/widget", headers: { Authorization: `Bearer ${CLAVE}` } }),
       ]);
-      const textos = r.widget?.textos().join(" | ") ?? "";
-      expect(textos).toContain("16:30");
-      expect(textos).toMatch(/5 (tareas )?hoy/i);
-      if (familia === "medium" || familia === "large" || familia === undefined) {
-        expect(textos).toContain("Estudiar análisis");
-        expect(textos).toContain("1 VENCIDA");
+      const textos = r.widget?.textos() ?? [];
+      const todo = textos.join(" | ");
+      if (familia !== "accessoryCircular") expect(todo).toContain("15:00");
+      if (familia === "medium" || familia === undefined) {
+        expect(textos).toEqual(expect.arrayContaining(["Lunes 30", "1 vencida", "23 NOV", "Revisar la kombucha", "Estudiar IA", "·"]));
       }
+      if (familia === "large" || familia === "extraLarge") {
+        expect(textos).toEqual(
+          expect.arrayContaining(["Lunes 30", "de noviembre", "VENCIÓ 23 NOV", "Revisar la kombucha", "SIN HORA · 3", "Compras mensuales"]),
+        );
+      }
+      if (familia === "small") expect(textos).toEqual(expect.arrayContaining(["LO PRÓXIMO", "+3 hoy", "1 vencida"]));
     },
   );
 
-  it("sin llamadas ni tareas lo dice", async () => {
-    const vacio = { ...resumen, proxima: null, tareas: [], paraHoy: 0, vencidas: 0, hechasHoy: 2 };
-    const r = await correr(codigo(), scriptableFalso({ estado: 200, cuerpo: vacio }, "medium"));
-    const textos = r.widget?.textos() ?? [];
-    expect(textos).toContain("Sin llamadas");
-    expect(textos).toContain("Hiciste todo lo de hoy.");
+  it("sin tareas lo dice, y lo vencido igual se ve", async () => {
+    const vacio = { ...resumen, tareas: [], paraHoy: 0, siguiente: null, hechasHoy: 2 };
+    const mediano = await correr(codigo(), scriptableFalso({ estado: 200, cuerpo: vacio }, "medium"));
+    expect(mediano.widget?.textos()).toEqual(expect.arrayContaining(["Revisar la kombucha"]));
+    const chico = await correr(codigo(), scriptableFalso({ estado: 200, cuerpo: vacio }, "small"));
+    expect(chico.widget?.textos()).toEqual(expect.arrayContaining(["SE TE VENCIÓ", "Revisar la kombucha"]));
+    // Lo vencido que ya se ve arriba no se repite en el pie.
+    expect(chico.widget?.textos()).not.toContain("1 vencida");
+    const nada = { ...vacio, vencidas: [], totalVencidas: 0 };
+    for (const familia of ["small", "medium", "large"]) {
+      const r = await correr(codigo(), scriptableFalso({ estado: 200, cuerpo: nada }, familia));
+      expect(r.widget?.textos()).toContain("Hiciste todo lo de hoy.");
+      expect(r.widget?.textos().join(" ")).not.toMatch(/-\d/);
+    }
+  });
+
+  it("sin hora en ninguna, el grande las lista como «Hoy»", async () => {
+    const sinHoras = { ...resumen, siguiente: null, tareas: resumen.tareas.map((t) => ({ ...t, hora: null })) };
+    const r = await correr(codigo(), scriptableFalso({ estado: 200, cuerpo: sinHoras }, "large"));
+    expect(r.widget?.textos()).toContain("HOY · 4");
+    const chico = await correr(codigo(), scriptableFalso({ estado: 200, cuerpo: sinHoras }, "small"));
+    expect(chico.widget?.textos()).toEqual(expect.arrayContaining(["PARA HOY", "4", "Defensa del obligatorio"]));
   });
 
   it("si la clave no anda, muestra el aviso del servidor", async () => {

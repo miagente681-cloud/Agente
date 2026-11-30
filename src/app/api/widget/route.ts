@@ -1,9 +1,8 @@
 import { NextResponse } from "next/server";
-import type { RutinaLlamada } from "@/lib/datos/proxima-llamada";
 import { consumirLimite } from "@/lib/seguridad/frecuencia";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { hashDeClave, leerClave } from "@/lib/widget/clave";
-import { armarResumen, type SesionParaResumen, type TareaParaResumen } from "@/lib/widget/resumen";
+import { armarResumen, type TareaParaResumen } from "@/lib/widget/resumen";
 
 /** Se anota el último uso como mucho una vez por hora: el widget pide cada pocos minutos. */
 const ANOTAR_USO_CADA_MS = 60 * 60 * 1000;
@@ -12,7 +11,7 @@ const responder = (cuerpo: object, estado = 200) =>
   NextResponse.json(cuerpo, { status: estado, headers: { "Cache-Control": "no-store" } });
 
 /**
- * El resumen de Hoy para el widget del teléfono (Scriptable). No usa la sesión
+ * Las tareas de hoy y las vencidas, para el widget del teléfono (Scriptable). No usa la sesión
  * de la app: se identifica con la clave personal que se crea en Configuración
  * (por eso queda fuera del proxy, como el programador). Solo lee, y solo lo de
  * la persona dueña de la clave: cada consulta filtra por su user_id.
@@ -42,34 +41,26 @@ export async function GET(pedido: Request) {
     return responder({ error: "limite", mensaje: "Demasiados pedidos: probá en un rato." }, limite.motivo === "sin_servicio" ? 503 : 429);
   }
 
-  const [perfil, proyectos, tareas, sesiones, rutinas] = await Promise.all([
+  const [perfil, proyectos, tareas] = await Promise.all([
     admin.from("profiles").select("timezone").eq("user_id", usuario).limit(1),
-    admin.from("projects").select("id").eq("user_id", usuario).eq("status", "activo"),
+    admin.from("projects").select("id,name").eq("user_id", usuario).eq("status", "activo"),
     admin
       .from("tasks")
       .select("project_id,title,status,priority,due_date,plan_fecha,plan_hora,sort_order,completed_at")
       .eq("user_id", usuario)
       .is("archived_at", null),
-    admin
-      .from("sessions")
-      .select("scheduled_at,status,focus")
-      .eq("user_id", usuario)
-      .eq("kind", "llamada_programada")
-      .in("status", ["programada", "notificada"])
-      .order("scheduled_at")
-      .limit(5),
-    admin.from("call_routines").select("weekdays,local_time,focus,active").eq("user_id", usuario),
   ]);
-  if (perfil.error || proyectos.error || tareas.error || sesiones.error || rutinas.error) {
+  if (perfil.error || proyectos.error || tareas.error) {
     return responder({ error: "base", mensaje: "No se pudieron leer tus datos. Probá en un rato." }, 502);
   }
 
-  // Como en la app: solo las tareas de proyectos activos.
-  const activos = new Set((proyectos.data ?? []).map((p) => (p as { id: string }).id));
+  // Como en la app: solo las tareas de proyectos activos, con el nombre de su proyecto.
+  const nombres = new Map((proyectos.data ?? []).map((p) => [(p as { id: string }).id, (p as { name: string }).name]));
+  type Fila = Omit<TareaParaResumen, "proyecto"> & { project_id: string };
   const resumen = armarResumen({
-    tareas: ((tareas.data ?? []) as (TareaParaResumen & { project_id: string })[]).filter((t) => activos.has(t.project_id)),
-    sesiones: (sesiones.data ?? []) as SesionParaResumen[],
-    rutinas: (rutinas.data ?? []) as RutinaLlamada[],
+    tareas: ((tareas.data ?? []) as Fila[])
+      .filter((t) => nombres.has(t.project_id))
+      .map(({ project_id, ...t }) => ({ ...t, proyecto: nombres.get(project_id) ?? null })),
     zona: (perfil.data?.[0] as { timezone: string } | undefined)?.timezone ?? "America/Montevideo",
     ahora: new Date(),
   });

@@ -249,7 +249,7 @@ Todos validan la sesión con `usuarioActual()` (JWT verificado). Los que gastan 
 | `POST /api/cuenta/borrar` | Borra todos los datos de quien lo pide |
 | `POST /api/cron/tick` | El programador. No usa sesión: se protege con `CRON_SECRET` |
 | `GET`, `POST`, `DELETE /api/clave-widget` | La clave del widget del teléfono: ver si hay una, crearla (se devuelve una sola vez) o anularla |
-| `GET /api/widget` | Resumen de Hoy para el widget (Scriptable). No usa sesión ni pasa por el proxy: se protege con la clave del widget, que solo deja leer |
+| `GET /api/widget` | Tareas de hoy y vencidas para el widget (Scriptable). No usa sesión ni pasa por el proxy: se protege con la clave del widget, que solo deja leer |
 
 ## 10. Seguridad: lo que no hay que romper
 

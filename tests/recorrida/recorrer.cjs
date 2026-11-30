@@ -1140,8 +1140,8 @@ async function main() {
       "en la base queda solo el hash de la clave");
     const respuestaWidget = await pedirWidget(claveWidget);
     const resumenWidget = await respuestaWidget.json();
-    afirmar(respuestaWidget.status === 200 && typeof resumenWidget.hoy === "string" && Array.isArray(resumenWidget.tareas) && typeof resumenWidget.paraHoy === "number",
-      `con la clave, el widget recibe el resumen de Hoy (${JSON.stringify(resumenWidget).slice(0, 160)})`);
+    afirmar(respuestaWidget.status === 200 && typeof resumenWidget.dia === "string" && Array.isArray(resumenWidget.tareas) && Array.isArray(resumenWidget.vencidas) && !("proxima" in resumenWidget),
+      `con la clave, el widget recibe las tareas de hoy y las vencidas, sin la próxima llamada (${JSON.stringify(resumenWidget).slice(0, 160)})`);
     await captura("45-widget");
     await pagina.getByRole("button", { name: "Anular la clave" }).click();
     await pagina.getByRole("button", { name: "Crear el widget" }).waitFor();

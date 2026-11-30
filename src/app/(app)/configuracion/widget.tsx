@@ -38,7 +38,7 @@ async function pedirEstado(): Promise<Estado> {
 const PASOS = [
   "Tocá «Copiar el código».",
   "En Scriptable, tocá «+» arriba a la derecha y pegá el código. Tocá el título de arriba y ponele «MiAgente».",
-  "Tocá ▶ abajo a la derecha: tiene que aparecer tu próxima llamada y las tareas de hoy. Después tocá «OK».",
+  "Tocá ▶ abajo a la derecha: tienen que aparecer tus tareas de hoy y lo vencido. Después tocá «OK».",
   "En la pantalla de inicio, mantené apretado un lugar vacío, tocá «Editar» → «Agregar widget», buscá Scriptable, elegí el tamaño y tocá «Agregar widget».",
   "Mantené apretado el widget nuevo, tocá «Editar widget» y en «Script» elegí MiAgente.",
 ];
@@ -102,7 +102,7 @@ export function ConfigWidget() {
     <Tarjeta>
       <h2 className="rotulo mb-1">Widget del teléfono</h2>
       <p className="mb-4 text-sm text-texto-2">
-        Tu próxima llamada y las tareas de hoy en la pantalla de inicio del iPhone, con la app gratuita Scriptable. El
+        Tus tareas de hoy, ordenadas por hora, y lo que se te venció, en la pantalla de inicio del iPhone, con la app gratuita Scriptable. El
         widget solo puede leer ese resumen: no cambia nada.
       </p>
 
