@@ -25,6 +25,9 @@ export const LIMITES = {
   push_probar: { porMinuto: 3, porDia: 20 },
   // Cada llamada de prueba que se atiende usa el modelo de las llamadas.
   llamada_prueba: { porMinuto: 1, porDia: 5 },
+  // El widget del teléfono: iOS lo actualiza cada tantos minutos, más las veces que se abre a mano.
+  widget: { porMinuto: 10, porDia: 400 },
+  clave_widget: { porMinuto: 3, porDia: 20 },
 } as const;
 export type ClaveLimite = keyof typeof LIMITES;
 

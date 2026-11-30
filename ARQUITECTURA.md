@@ -248,6 +248,8 @@ Todos validan la sesión con `usuarioActual()` (JWT verificado). Los que gastan 
 | `GET /api/estado` | Qué funciones tiene el despliegue (el detalle, solo para quien administra) |
 | `POST /api/cuenta/borrar` | Borra todos los datos de quien lo pide |
 | `POST /api/cron/tick` | El programador. No usa sesión: se protege con `CRON_SECRET` |
+| `GET`, `POST`, `DELETE /api/clave-widget` | La clave del widget del teléfono: ver si hay una, crearla (se devuelve una sola vez) o anularla |
+| `GET /api/widget` | Resumen de Hoy para el widget (Scriptable). No usa sesión ni pasa por el proxy: se protege con la clave del widget, que solo deja leer |
 
 ## 10. Seguridad: lo que no hay que romper
 
@@ -257,6 +259,7 @@ El principio de toda la app: **nada que proteja plata o cupos puede depender de 
 - **Claves:** solo en variables de entorno del servidor. Nunca en el código, nunca con `NEXT_PUBLIC_` (salvo las públicas por diseño), nunca en un mensaje de error o un registro.
 - **CSP con nonce** (`proxy.ts` + `seguridad/cabeceras.ts`): si se suma un servicio externo al que el navegador se conecta, hay que agregarlo a `connect-src`. Los scripts en línea propios necesitan el nonce.
 - **Origin:** el proxy rechaza los pedidos a `/api/` que modifican algo y no vienen de la propia app.
+- **Fuera del proxy:** `/api/cron/` (secreto del programador) y `/api/widget` (clave del widget: se guarda solo su SHA-256 en `claves_widget`, una tabla sin políticas, y solo da un resumen de lectura). Cualquier endpoint nuevo fuera del proxy necesita su propia barrera.
 - **Registro cerrado:** «Allow new users to sign up» está apagado en Supabase y el ingreso por código no crea cuentas (salvo `NEXT_PUBLIC_REGISTRO_ABIERTO=true`).
 - **Degradación:** cada integración sin su clave muestra «falta configurar» en lugar de romper. `integraciones.ts` es la lista.
 
@@ -307,6 +310,7 @@ La llamada en vivo se prueba en ese navegador con un micrófono de mentira (el d
 | Cambiar cómo se lee una tarea escrita en una línea (fecha, hora, prioridad) | `lib/datos/parsear-tarea.ts` (y sus pruebas en `tests/datos.test.ts`) |
 | Cambiar qué se ve al tocar un día de la tira de Hoy | `app/(app)/hoy/dia.tsx` (pantalla) y `lib/datos/dia.ts` (qué tareas y llamadas caen ese día, con pruebas en `tests/datos.test.ts`) |
 | Cambiar dónde cae una tarjeta al soltarla en el Tablero | `lib/datos/arrastre.ts` (con pruebas en `tests/datos.test.ts`) |
+| Cambiar qué muestra el widget del teléfono | Los datos: `lib/widget/resumen.ts`. Cómo se ve: `lib/widget/guion.ts` (el código para Scriptable; probado con una imitación en `tests/widget.test.ts`). Quien ya lo tiene instalado tiene que pegar el código nuevo. |
 | Agregar un endpoint | `app/api/.../route.ts`: validar con `usuarioActual()`, y si gasta, `frenarSiHaceFalta()` con una clave nueva en `seguridad/frecuencia.ts` |
 | Sumar una integración con clave | Variable en `.env.example` y `CREDENCIALES.md`, entrada en `lib/integraciones.ts`, y que la función degrade si falta |
 | Cambiar cuándo se interrumpe al Agente al hablarle encima | `lib/voz/deteccion.ts` (umbrales, ventana, eco) y sus pruebas en `tests/deteccion.test.ts`. No se puede probar sin un micrófono real: después, probar en el teléfono |

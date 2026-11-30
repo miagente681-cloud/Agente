@@ -91,8 +91,9 @@ export async function proxy(request: NextRequest) {
 
 export const config = {
   matcher: [
-    // Todo menos archivos estáticos, el service worker, el manifest y el endpoint
-    // del programador (que se protege con su propio secreto).
-    "/((?!_next/static|_next/image|favicon.ico|sw.js|sin-conexion.html|manifest.webmanifest|iconos/|api/cron/|.*\\.(?:png|svg|ico|webp)$).*)",
+    // Todo menos archivos estáticos, el service worker, el manifest, el endpoint
+    // del programador (que se protege con su propio secreto) y el del widget del
+    // teléfono (que se protege con la clave del widget).
+    "/((?!_next/static|_next/image|favicon.ico|sw.js|sin-conexion.html|manifest.webmanifest|iconos/|api/cron/|api/widget|.*\\.(?:png|svg|ico|webp)$).*)",
   ],
 };

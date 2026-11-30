@@ -82,7 +82,7 @@ El gasto que muestra la app es una estimación hecha con los precios publicados.
 | | |
 |---|---|
 | Variable | `SUPABASE_SERVICE_ROLE_KEY` |
-| Para qué | Lo que el servidor hace sin tu sesión: registrar el gasto de Claude, contar los límites de uso por persona, programador de llamadas, contador de voz de Azure y borrar la cuenta. **Sin ella el Agente no responde.** |
+| Para qué | Lo que el servidor hace sin tu sesión: registrar el gasto de Claude, contar los límites de uso por persona, programador de llamadas, contador de voz de Azure, el widget del teléfono y borrar la cuenta. **Sin ella el Agente no responde.** |
 | Dónde se consigue | Misma pantalla → **Secret key** (`sb_secret_…`). |
 | Dónde se carga | Vercel, marcada como **Sensitive**. Nunca con `NEXT_PUBLIC_`. |
 | Destraba | Pasos 7, 8 y 9. |

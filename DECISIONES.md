@@ -384,6 +384,24 @@ La persona no podía pasar tarjetas de Pendiente a En curso: al soltarlas volví
 | Soltar fuera de las columnas | La tarjeta vuelve a su lugar. Es lo que se espera al soltar en ningún lado, y la columna se ilumina solo cuando la tarjeta está encima. |
 | Cómo se probó | Con el Tablero de verdad (compilado) y la base de mentira: con 3, 20 y 40 tarjetas pasa a En curso, y reordenar dentro de una columna sigue andando. Las pruebas de `tests/datos.test.ts` muestran que la regla vieja elegía una tarjeta de Pendiente y que la nueva elige la columna. No se sumó a la recorrida porque haría falta cargar decenas de tarjetas que cambiarían los pasos siguientes. |
 
+## Widget del teléfono con Scriptable (pedido el 30/11/2026)
+
+La persona preguntó si podía tener widgets de la app en el iPhone. Una app web instalada no puede: los widgets son de las apps nativas (WidgetKit), y en iOS 26 eso no cambió. Se le ofreció hacerlo con Scriptable (app gratuita que deja armar widgets con JavaScript) o con una app nativa (hace falta una Mac, y para que no venza cada 7 días, pagar el programa de desarrolladores de Apple, que va contra la regla de costo cero). Eligió Scriptable y la descargó.
+
+| Tema | Decisión |
+|---|---|
+| Qué muestra | La próxima llamada del Agente (la hora en grande, como el mosaico de Hoy), cuántas tareas hay para hoy y cuántas vencidas, y las primeras de la lista de hoy, con las mismas reglas que la pantalla Hoy. Lo elegí yo a partir de lo que se le ofreció; se cambia en `lib/widget/`. |
+| Tamaños | Chico (llamada y cuenta de tareas), mediano (llamada y cuatro tareas), grande (fecha, llamada y siete tareas) y los de la pantalla bloqueada. Sigue el tema claro u oscuro del teléfono; la hora va en el color principal que había en el dispositivo al crear el código. |
+| Cómo se identifica | Scriptable no tiene la sesión de la app. En Configuración → Widget del teléfono se crea una clave personal larga y al azar, que va dentro del código para pegar. Se muestra una sola vez y en la base se guarda solo su SHA-256. Una por persona: crear otra anula la anterior. Se puede anular. |
+| Qué deja hacer la clave | Solo leer ese resumen, por `GET /api/widget`. No cambia nada ni da acceso a la app. Tiene su propio límite de pedidos (10 por minuto, 400 por día). |
+| Por qué la tabla no tiene políticas | Así el navegador no puede leer ni escribir hashes: la crea, la lee y la anula el servidor con la clave de servicio, siempre con el id de la sesión. No protege plata ni cupos, pero es una puerta a datos personales. |
+| Fuera del proxy | `/api/widget` no pasa por el proxy (que pediría sesión), como el programador. La barrera es la clave. |
+| Sin clave de servicio | Configuración dice que falta configurarla y el widget muestra el mismo aviso. |
+| Exportar y borrar | La clave no se exporta (es un hash, no sirve para nada afuera). Al borrar la cuenta se borra con ella. |
+| Al tocar el widget | Abre la pantalla Hoy en Safari: iOS no deja que un widget abra una app web instalada. |
+| Migración | `0010_widget.sql` crea la tabla `claves_widget`. Al publicarlo no se pudo aplicar desde la sesión (Supabase respondió que faltaban permisos): mientras no exista, Configuración avisa «falta crear la tabla del widget» en lugar de romper. |
+| Cómo se probó | El código del widget se corre en las pruebas contra una imitación estricta de Scriptable (falla si usa algo que la imitación no tiene) en todos los tamaños, sin conexión y con la clave mala. La recorrida crea la clave en Configuración, pide el resumen con ella como lo haría el widget y comprueba que al anularla deja de andar. **Sin probar en Scriptable de verdad**: lo que la imitación da por cierto de Scriptable sale de su documentación. |
+
 ## Despliegue
 
 - **Proyecto de Vercel `miagente`** (equipo MiAgente), enlazado a `miagente681-cloud/Agente`. El repo estaba vacío: el código de la fase 1 se trajo desde `Emontone21/MiAg` con su historial.

@@ -14,6 +14,7 @@ const TABLAS = [
   "profiles", "areas", "projects", "tasks", "call_routines", "availability_windows",
   "sessions", "messages", "project_log", "memories", "change_log",
   "push_subscriptions", "voice_usage", "llm_usage", "limites_frecuencia", "reminders", "informes",
+  "claves_widget",
 ];
 
 let db: PGlite;
@@ -486,6 +487,28 @@ describe("auditoría de seguridad: lo que un usuario común ya no puede hacer", 
       await expect(db.query("select * from public.consumir_limite($1, 'turno', 1000, 1000)", [ANA])).rejects.toThrow(/permission denied/);
       expect((await db.query("select * from public.limites_frecuencia")).rows).toEqual([]);
       await expect(db.query("delete from public.limites_frecuencia")).resolves.toMatchObject({ affectedRows: 0 });
+    });
+  });
+
+  it("la clave del widget solo la ve y la escribe el servidor, y guarda solo un hash", async () => {
+    const hash = "a".repeat(64);
+    await comoServidor(async () => {
+      await db.query("insert into public.claves_widget (user_id, hash) values ($1, $2)", [ANA, hash]);
+      // Una por persona, y un hash no se repite.
+      await expect(db.query("insert into public.claves_widget (user_id, hash) values ($1, $2)", [ANA, "b".repeat(64)])).rejects.toThrow();
+      await expect(db.query("insert into public.claves_widget (user_id, hash) values ($1, $2)", [BETO, hash])).rejects.toThrow();
+      // No se puede guardar la clave en lugar del hash.
+      await expect(db.query("insert into public.claves_widget (user_id, hash) values ($1, 'mag_clave_en_claro')", [BETO])).rejects.toThrow();
+    });
+    await como(ANA, async () => {
+      expect((await db.query("select * from public.claves_widget")).rows).toEqual([]);
+      await expect(db.query("insert into public.claves_widget (user_id, hash) values ($1, $2)", [ANA, "c".repeat(64)])).rejects.toThrow(/row-level security/);
+      expect((await db.query("update public.claves_widget set hash = $1", ["d".repeat(64)])).affectedRows).toBe(0);
+      expect((await db.query("delete from public.claves_widget")).affectedRows).toBe(0);
+    });
+    await comoServidor(async () => {
+      const { rows } = await db.query<{ hash: string }>("select hash from public.claves_widget where user_id = $1", [ANA]);
+      expect(rows).toEqual([{ hash }]);
     });
   });
 

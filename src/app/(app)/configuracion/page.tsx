@@ -7,6 +7,7 @@ import { Cuenta } from "./cuenta";
 import { ConfigDatos } from "./datos";
 import { ConfigLlamadas } from "./llamadas";
 import { ConfigVoz } from "./voz";
+import { ConfigWidget } from "./widget";
 
 export const metadata: Metadata = { title: "Configuración" };
 
@@ -39,6 +40,7 @@ export default function Configuracion() {
         <Cuenta />
         <ConfigAgente />
         <ConfigLlamadas />
+        <ConfigWidget />
         <ConfigVoz />
         <ConfigDatos />
       </div>

@@ -1127,6 +1127,26 @@ async function main() {
     await pm.getByText("Todavía no hay informes").waitFor();
     afirmar((await estado()).informes.length === 0, "un informe se borra desde su pantalla");
 
+    console.log("Widget del teléfono");
+    await pagina.goto(BASE + "/configuracion");
+    const pedirWidget = (clave) =>
+      fetch(BASE + "/api/widget", { headers: clave ? { Authorization: `Bearer ${clave}` } : {} });
+    afirmar((await pedirWidget(null)).status === 401, "el resumen del widget no se entrega sin clave");
+    await pagina.getByRole("button", { name: "Crear el widget" }).click();
+    const codigoWidget = await pagina.getByLabel("Código del widget para Scriptable").inputValue();
+    const claveWidget = /const CLAVE = "(mag_[A-Za-z0-9_-]{43})";/.exec(codigoWidget)?.[1];
+    afirmar(claveWidget && codigoWidget.includes(`const DIRECCION = "${BASE}";`), "Configuración arma el código para Scriptable con la clave y la dirección de la app");
+    afirmar(!JSON.stringify((await estado()).claves_widget).includes(claveWidget) && (await estado()).claves_widget[0]?.hash?.length === 64,
+      "en la base queda solo el hash de la clave");
+    const respuestaWidget = await pedirWidget(claveWidget);
+    const resumenWidget = await respuestaWidget.json();
+    afirmar(respuestaWidget.status === 200 && typeof resumenWidget.hoy === "string" && Array.isArray(resumenWidget.tareas) && typeof resumenWidget.paraHoy === "number",
+      `con la clave, el widget recibe el resumen de Hoy (${JSON.stringify(resumenWidget).slice(0, 160)})`);
+    await captura("45-widget");
+    await pagina.getByRole("button", { name: "Anular la clave" }).click();
+    await pagina.getByRole("button", { name: "Crear el widget" }).waitFor();
+    afirmar((await pedirWidget(claveWidget)).status === 401, "una clave anulada deja de andar");
+
     console.log("Aspecto: tema oscuro o claro y color principal");
     await pagina.goto(BASE + "/hoy");
     await pagina.getByRole("heading", { name: "Hoy", exact: true, level: 1 }).waitFor();
