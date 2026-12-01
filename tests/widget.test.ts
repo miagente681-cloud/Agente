@@ -36,6 +36,8 @@ describe("resumen del widget", () => {
     plan_hora: null,
     sort_order: 0,
     completed_at: null,
+    plan_hasta: null,
+    es_evento: false,
     proyecto: "Facultad",
     ...t,
   });
@@ -69,6 +71,20 @@ describe("resumen del widget", () => {
     expect([r.paraHoy, r.totalVencidas, r.hechasHoy]).toEqual([3, 2, 1]);
     // A las 12 ya pasó la de las 9: lo próximo es la de las 15.
     expect(r.siguiente).toEqual({ titulo: "A las 15", hora: "15:00" });
+  });
+
+  it("una tarea de varios días está en hoy mientras dura; un evento terminado, no", () => {
+    const r = armarResumen({
+      tareas: [
+        tarea({ title: "Pintar la casa", plan_fecha: "2026-11-29", plan_hasta: "2026-12-01" }),
+        tarea({ title: "Viaje", plan_fecha: "2026-11-26", plan_hasta: "2026-11-29", es_evento: true }),
+        tarea({ title: "Mudanza vieja", plan_fecha: "2026-11-26", plan_hasta: "2026-11-28" }),
+      ],
+      zona: ZONA,
+      ahora: AHORA,
+    });
+    // El viaje terminó ayer: no aparece. Lo que no se tildó (la mudanza) sigue, como en Hoy.
+    expect(r.tareas.map((t) => t.titulo).sort()).toEqual(["Mudanza vieja", "Pintar la casa"]);
   });
 
   it("sin nada con hora por delante, no hay «lo próximo»", () => {

@@ -61,14 +61,16 @@ export function AltaRapida({
   }
 
   const leida = parsearTarea(texto, hoy);
-  const fecha = leida.due_date ?? fechaFija ?? null;
-  // Con hora, se hace ese día (el de la fecha que escribiste, el de la vista, o hoy).
-  const planFecha = leida.plan_hora ? (fecha ?? hoy) : null;
+  const rango = leida.rango ?? null;
+  // Una tarea de varios días no toma la fecha de la vista como fecha límite.
+  const fecha = leida.due_date ?? (rango ? null : (fechaFija ?? null));
+  // Con hora, se hace ese día (el de la fecha que escribiste, el de la vista, o hoy); con varios días, desde el primero.
+  const planFecha = rango ? rango.desde : leida.plan_hora ? (fecha ?? hoy) : null;
+  const dia = (f: string) => (f === hoy ? "hoy" : etiquetaFecha(f, hoy).toLowerCase());
   const pista = [
     leida.due_date ? `Vence ${etiquetaFecha(leida.due_date, hoy).toLowerCase()}` : null,
-    leida.plan_hora && planFecha
-      ? `La hacés ${planFecha === hoy ? "hoy" : etiquetaFecha(planFecha, hoy).toLowerCase()} a las ${leida.plan_hora}`
-      : null,
+    rango ? `Del ${dia(rango.desde)} al ${dia(rango.hasta)}${leida.plan_hora ? `, desde las ${leida.plan_hora}` : ""}` : null,
+    !rango && leida.plan_hora && planFecha ? `La hacés ${dia(planFecha)} a las ${leida.plan_hora}` : null,
     leida.priority ? `Prioridad P${leida.priority}` : null,
   ].filter(Boolean);
 
@@ -79,7 +81,7 @@ export function AltaRapida({
       project_id: proyectoId,
       title: leida.titulo.slice(0, 300),
       due_date: fecha,
-      ...(leida.plan_hora ? { plan_fecha: planFecha, plan_hora: leida.plan_hora } : {}),
+      ...(planFecha ? { plan_fecha: planFecha, plan_hora: leida.plan_hora, plan_hasta: rango?.hasta ?? null } : {}),
       ...(leida.priority ? { priority: leida.priority } : {}),
       ...(estado ? { status: estado } : {}),
     });
@@ -138,7 +140,7 @@ export function AltaRapida({
       ) : texto.trim() ? (
         // La ayuda aparece recién al escribir, para no ocupar lugar siempre.
         <p className="pl-4 text-xs text-texto-3">
-          Enter para agregar. Podés terminar con: mañana, vie, 14/11, p1
+          Enter para agregar. Podés terminar con: mañana, vie, 14/11, del 10 al 12, p1
         </p>
       ) : null}
     </form>

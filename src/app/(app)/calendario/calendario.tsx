@@ -19,7 +19,8 @@ import { ListaTareas } from "@/components/tareas/fila-tarea";
 import { Boton } from "@/components/ui/boton";
 import { EncabezadoPagina } from "@/components/ui/varios";
 import { porHoraDelDia, porPrioridad, useDatos, useTareasVisibles } from "@/lib/datos/almacen";
-import { fechaEnZona, fechaLarga, grillaMes, horaCorta, MESES } from "@/lib/datos/fechas";
+import { diasDeTarea, eventoTerminado } from "@/lib/datos/dia";
+import { diferenciaDias, etiquetaFecha, fechaEnZona, fechaLarga, grillaMes, horaCorta, MESES, sumarDias } from "@/lib/datos/fechas";
 import type { Proyecto, Tarea } from "@/lib/datos/tipos";
 import { supabaseBrowser } from "@/lib/supabase/client";
 
@@ -30,9 +31,18 @@ const horaDe = (iso: string, zona: string) =>
 const DIAS = ["lun", "mar", "mié", "jue", "vie", "sáb", "dom"];
 const MAXIMO_POR_DIA = 3;
 
-function Ficha({ tarea, hoy }: { tarea: Tarea; hoy: string }) {
+/** Id de lo que se arrastra: la tarea y la casilla de la que sale (una tarea de varios días está en varias). */
+const idArrastre = (tareaId: string, fecha: string) => `${tareaId}@${fecha}`;
+const leerArrastre = (id: string) => {
+  const [tareaId, desde] = id.split("@");
+  return { tareaId, desde };
+};
+
+function Ficha({ tarea, hoy, fecha }: { tarea: Tarea; hoy: string; fecha: string }) {
   const { abrirTarea } = useDatos();
-  const { attributes, listeners, setNodeRef, isDragging } = useDraggable({ id: tarea.id });
+  const { attributes, listeners, setNodeRef, isDragging } = useDraggable({ id: idArrastre(tarea.id, fecha) });
+  // Una tarea de varios días se ve como una barra: cada casilla es un tramo.
+  const rango = tarea.plan_fecha && tarea.plan_hasta ? { primero: fecha === tarea.plan_fecha, ultimo: fecha === tarea.plan_hasta } : null;
   const hecha = tarea.status === "hecha";
   const vencida = !hecha && tarea.due_date !== null && tarea.due_date < hoy;
   return (
@@ -44,9 +54,10 @@ function Ficha({ tarea, hoy }: { tarea: Tarea; hoy: string }) {
       tabIndex={-1}
       role="presentation"
       onClick={() => abrirTarea(tarea.id)}
-      className={`block cursor-grab truncate rounded px-1.5 py-0.5 text-[11px] leading-4 ${
-        isDragging ? "opacity-30" : ""
-      } ${
+      title={rango ? `${tarea.title} (del ${etiquetaFecha(tarea.plan_fecha as string, hoy).toLowerCase()} al ${etiquetaFecha(tarea.plan_hasta as string, hoy).toLowerCase()})` : undefined}
+      className={`block cursor-grab truncate px-1.5 py-0.5 text-[11px] leading-4 ${
+        rango ? `${rango.primero ? "rounded-l" : "-ml-1 md:-ml-1.5"} ${rango.ultimo ? "rounded-r" : "-mr-1 md:-mr-1.5"}` : "rounded"
+      } ${isDragging ? "opacity-30" : ""} ${
         hecha
           ? "text-texto-3 line-through"
           : vencida
@@ -54,8 +65,11 @@ function Ficha({ tarea, hoy }: { tarea: Tarea; hoy: string }) {
             : "bg-elevado text-texto-2"
       }`}
     >
-      {tarea.plan_hora && !hecha ? <span className="font-mono opacity-80">{horaCorta(tarea.plan_hora)} </span> : null}
-      {tarea.title}
+      {tarea.plan_hora && !hecha && (!rango || rango.primero) ? (
+        <span className="font-mono opacity-80">{horaCorta(tarea.plan_hora)} </span>
+      ) : null}
+      {/* En los tramos que siguen, el título va tenue: es la misma tarea. */}
+      {rango && !rango.primero ? <span className="opacity-60">{tarea.title}</span> : tarea.title}
     </span>
   );
 }
@@ -146,7 +160,7 @@ function Dia({
             </Link>
           ))}
           {tareas.slice(0, MAXIMO_POR_DIA).map((t) => (
-            <Ficha key={t.id} tarea={t} hoy={hoy} />
+            <Ficha key={t.id} tarea={t} hoy={hoy} fecha={fecha} />
           ))}
           {tareas.length > MAXIMO_POR_DIA ? (
             <span className="pointer-events-none px-1.5 text-[11px] text-texto-3">
@@ -159,8 +173,6 @@ function Dia({
   );
 }
 
-/** El día en que se muestra una tarea en el calendario. */
-const diaEnCalendario = (t: Tarea) => t.plan_fecha ?? t.due_date;
 
 export function Calendario() {
   const { estado, hoy, zona, editarTarea, proyectos, filtro } = useDatos();
@@ -181,16 +193,22 @@ export function Calendario() {
   // Cada tarea va el día que la hacés; si no lo elegiste, el de su fecha límite.
   const porDia = new Map<string, Tarea[]>();
   for (const t of visibles) {
-    const d = diaEnCalendario(t);
-    if (!d) continue;
-    porDia.set(d, [...(porDia.get(d) ?? []), t]);
+    // Una tarea de varios días va en cada uno; un evento que terminó y todavía no se cerró, no.
+    if (eventoTerminado(t, hoy)) continue;
+    for (const d of diasDeTarea(t, celdas[0], celdas[41])) porDia.set(d, [...(porDia.get(d) ?? []), t]);
   }
   for (const [d, lista] of porDia) {
     const porHora = porHoraDelDia(d);
-    // Lo hecho al final; lo que tiene hora, por hora; el resto, por prioridad.
-    lista.sort(
-      (a, b) => Number(a.status === "hecha") - Number(b.status === "hecha") || porHora(a, b) || porPrioridad(a, b),
-    );
+    // Primero las de varios días (siempre en el mismo orden, para que la barra quede alineada
+    // de un día al otro y no se esconda en «más»); lo hecho al final; lo que tiene hora, por
+    // hora; el resto, por prioridad.
+    const rango = (t: Tarea) => (t.plan_fecha && t.plan_hasta ? `${t.plan_fecha}${t.id}` : null);
+    lista.sort((a, b) => {
+      const ra = rango(a);
+      const rb = rango(b);
+      if (ra || rb) return ra && rb ? ra.localeCompare(rb) : ra ? -1 : 1;
+      return Number(a.status === "hecha") - Number(b.status === "hecha") || porHora(a, b) || porPrioridad(a, b);
+    });
   }
 
   // Fechas límite de los proyectos activos (respetando el filtro de proyecto).
@@ -235,14 +253,25 @@ export function Calendario() {
   function alSoltar({ active, over }: DragEndEvent) {
     setArrastrada(null);
     if (!over) return;
-    const tarea = visibles.find((t) => t.id === active.id);
-    if (!tarea || diaEnCalendario(tarea) === over.id) return;
+    const { tareaId, desde } = leerArrastre(String(active.id));
+    const tarea = visibles.find((t) => t.id === tareaId);
+    const destino = String(over.id);
+    if (!tarea || desde === destino) return;
     // Se mueve la fecha por la que está ubicada: el día en que la hacés (con su hora) o la fecha límite.
-    void editarTarea(tarea.id, tarea.plan_fecha ? { plan_fecha: String(over.id) } : { due_date: String(over.id) });
+    // Una tarea de varios días se corre entera, tantos días como se movió la casilla.
+    if (tarea.plan_fecha && tarea.plan_hasta) {
+      const corrimiento = diferenciaDias(desde, destino);
+      void editarTarea(tarea.id, {
+        plan_fecha: sumarDias(tarea.plan_fecha, corrimiento),
+        plan_hasta: sumarDias(tarea.plan_hasta, corrimiento),
+      });
+      return;
+    }
+    void editarTarea(tarea.id, tarea.plan_fecha ? { plan_fecha: destino } : { due_date: destino });
   }
 
   const delDia = porDia.get(dia) ?? [];
-  const flotante = visibles.find((t) => t.id === arrastrada);
+  const flotante = arrastrada ? visibles.find((t) => t.id === leerArrastre(arrastrada).tareaId) : undefined;
 
   return (
     <>

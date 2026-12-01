@@ -281,6 +281,31 @@ describe("herramientas", () => {
     expect(ctx.cambios.at(-1)?.summary).toBe("Nueva tarea en Reformar el baño: «Llamar al plomero», la hacés hoy a las 09:30");
   });
 
+  it("crea tareas de varios días y eventos, y no deja un evento sin días", async () => {
+    const ctx = await contexto();
+    await ejecutarHerramienta(ctx, "crear_tarea", {
+      proyecto_id: corto(ctx.proyecto.id), titulo: "Viaje a Rocha", hacer: "2026-11-12/2026-11-14", evento: true,
+    });
+    expect(tabla("tasks").find((t) => t.title === "Viaje a Rocha")).toMatchObject({
+      plan_fecha: "2026-11-12", plan_hasta: "2026-11-14", plan_hora: null, es_evento: true,
+    });
+    expect(ctx.cambios.at(-1)?.summary).toBe("Nueva tarea en Reformar el baño: «Viaje a Rocha», evento del jue 12 al sáb 14");
+
+    // Un rango al revés o de más de un año no pasa.
+    const alReves = await ejecutarHerramienta(ctx, "actualizar_tarea", { tarea_id: corto(ctx.azulejos.id), hacer: "2026-11-14/2026-11-12" });
+    expect(alReves.clase).toBe("invalida");
+    // Un evento necesita sus días.
+    const sinDias = await ejecutarHerramienta(ctx, "actualizar_tarea", { tarea_id: corto(ctx.azulejos.id), evento: true });
+    expect(sinDias.clase).not.toBe("ok");
+
+    await ejecutarHerramienta(ctx, "actualizar_tarea", { tarea_id: corto(ctx.azulejos.id), hacer: "2026-11-12 09:00/2026-11-13" });
+    expect(tabla("tasks").find((t) => t.id === ctx.azulejos.id)).toMatchObject({ plan_fecha: "2026-11-12", plan_hora: "09:00", plan_hasta: "2026-11-13" });
+    expect(ctx.cambios.at(-1)?.summary).toBe("«Elegir azulejos»: la hacés del jue 12 a las 09:00 al vie 13");
+    // Sacarle los días le saca también el rango.
+    await ejecutarHerramienta(ctx, "actualizar_tarea", { tarea_id: corto(ctx.azulejos.id), hacer: "ninguna" });
+    expect(tabla("tasks").find((t) => t.id === ctx.azulejos.id)).toMatchObject({ plan_fecha: null, plan_hasta: null, es_evento: false });
+  });
+
   it("arma un informe con números calculados por la app, lo guarda y se puede deshacer", async () => {
     const ctx = await contexto();
     // Dos tareas hechas en noviembre (una a tiempo, otra tarde) y una de octubre.

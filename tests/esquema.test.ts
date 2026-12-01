@@ -384,6 +384,31 @@ describe("auditoría de seguridad: lo que un usuario común ya no puede hacer", 
     });
   });
 
+  it("una tarea puede durar varios días, y un evento necesita su día", async () => {
+    await como(ANA, async () => {
+      const { rows: proyectos } = await db.query<{ id: string }>("select id from public.projects limit 1");
+      const { rows } = await db.query<{ id: string; plan_hasta: string; es_evento: boolean }>(
+        "insert into public.tasks (title, project_id, plan_fecha, plan_hasta, es_evento) values ('Viaje', $1, '2026-12-10', '2026-12-12', true) returning id, plan_hasta::text, es_evento",
+        [proyectos[0].id],
+      );
+      expect(rows[0]).toMatchObject({ plan_hasta: "2026-12-12", es_evento: true });
+      const id = rows[0].id;
+      // El último día va después del primero, y el rango no pasa de un año.
+      await expect(db.query("update public.tasks set plan_hasta = '2026-12-10' where id = $1", [id])).rejects.toThrow(/tasks_plan_hasta_valido/);
+      await expect(db.query("update public.tasks set plan_hasta = '2028-01-01' where id = $1", [id])).rejects.toThrow(/tasks_plan_hasta_valido/);
+      // Sin primer día no hay rango ni evento.
+      await expect(db.query("update public.tasks set plan_fecha = null where id = $1", [id])).rejects.toThrow(/violates check constraint/);
+      await expect(db.query("update public.tasks set plan_fecha = null, plan_hasta = null where id = $1", [id])).rejects.toThrow(/tasks_evento_con_fecha/);
+      // Un evento de un solo día está bien; una tarea vieja queda como antes.
+      await db.query("update public.tasks set plan_hasta = null where id = $1", [id]);
+      const { rows: vieja } = await db.query<{ es_evento: boolean; plan_hasta: string | null }>(
+        "insert into public.tasks (title, project_id) values ('Sin fecha', $1) returning es_evento, plan_hasta",
+        [proyectos[0].id],
+      );
+      expect(vieja[0]).toEqual({ es_evento: false, plan_hasta: null });
+    });
+  });
+
   it("una tarea puede tener día y hora en que se hace, pero no hora sin día", async () => {
     await como(ANA, async () => {
       const { rows: proyectos } = await db.query<{ id: string }>("select id from public.projects limit 1");

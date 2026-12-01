@@ -288,3 +288,18 @@ export function tareasPorAvisar<T extends TareaConHoraP>(ahora: Date, zona: stri
     return [{ tarea, instante: instante.toISOString() }];
   });
 }
+
+export type EventoAbiertoP = { id: string; plan_fecha: string; plan_hasta: string | null };
+
+/**
+ * Los eventos (viajes, congresos) cuyo último día ya terminó en la zona de su
+ * dueño. Se dan por hechos a las 23:59 de ese día, no cuando corre el
+ * programador: así cuentan como hechos el día en que terminaron.
+ */
+export function eventosPorCerrar<T extends EventoAbiertoP>(ahora: Date, zona: string, eventos: T[]): { evento: T; cerradoEn: string }[] {
+  const hoy = partesEnZona(ahora, zona).fecha;
+  return eventos.flatMap((evento) => {
+    const ultimo = evento.plan_hasta ?? evento.plan_fecha;
+    return ultimo < hoy ? [{ evento, cerradoEn: instanteLocal(ultimo, "23:59", zona).toISOString() }] : [];
+  });
+}

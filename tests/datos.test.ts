@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
-  diaSemana, diferenciaDias, domingoDe, etiquetaFecha, fechaEnZona, fechaValida,
+  diaSemana, diferenciaDias, domingoDe, etiquetaFecha, etiquetaRango, fechaEnZona, fechaValida,
   grillaMes, lunesDe, sumarDias,
 } from "@/lib/datos/fechas";
 import { closestCorners, type CollisionDetection } from "@dnd-kit/core";
 import { dondeCae } from "@/lib/datos/arrastre";
-import { diaDeTarea, llamadasDelDia, tareasDelDia, type RutinaConId, type SesionDelDia } from "@/lib/datos/dia";
+import { caeEnDia, diaDeTarea, diasDeTarea, eventoTerminado, llamadasDelDia, tareasDelDia, type RutinaConId, type SesionDelDia } from "@/lib/datos/dia";
 import { ordenEnPosicion, ordenEntre } from "@/lib/datos/orden";
 import { parsearTarea } from "@/lib/datos/parsear-tarea";
 import type { Tarea } from "@/lib/datos/tipos";
@@ -127,6 +127,27 @@ describe("alta de tarea en una línea", () => {
     expect(parsearTarea("Algo 31/2", hoy)).toEqual({ titulo: "Algo 31/2", due_date: null, priority: null, plan_hora: null });
   });
 
+  it("lee varios días: del 10 al 12, con mes, con días de la semana o con barra", () => {
+    expect(parsearTarea("Viaje a Rocha del 12 al 14", hoy)).toEqual({
+      titulo: "Viaje a Rocha", due_date: null, priority: null, plan_hora: null, rango: { desde: "2026-11-12", hasta: "2026-11-14" },
+    });
+    // El 30 ya pasó en el mes del 2: es el 30 de noviembre.
+    expect(parsearTarea("Congreso del 30 al 2", hoy).rango).toEqual({ desde: "2026-11-30", hasta: "2026-12-02" });
+    // Un número que ya pasó este mes es del que viene.
+    expect(parsearTarea("Vacaciones del 3 al 9", hoy).rango).toEqual({ desde: "2026-12-03", hasta: "2026-12-09" });
+    expect(parsearTarea("Vacaciones del 28 de diciembre al 3 de enero", hoy).rango).toEqual({ desde: "2026-12-28", hasta: "2027-01-03" });
+    expect(parsearTarea("Feria del 10 al 12 de diciembre", hoy).rango).toEqual({ desde: "2026-12-10", hasta: "2026-12-12" });
+    expect(parsearTarea("Campamento del vie al dom", hoy).rango).toEqual({ desde: "2026-11-13", hasta: "2026-11-15" });
+    expect(parsearTarea("Mudanza de hoy al jueves", hoy).rango).toEqual({ desde: "2026-11-10", hasta: "2026-11-12" });
+    expect(parsearTarea("Curso 14/12 al 16/12 p2", hoy)).toMatchObject({ titulo: "Curso", priority: 2, rango: { desde: "2026-12-14", hasta: "2026-12-16" } });
+  });
+
+  it("dos números sin «del» no son días, y un rango imposible queda en el título", () => {
+    expect(parsearTarea("Leer capítulos 3 al 5", hoy)).toEqual({ titulo: "Leer capítulos 3 al 5", due_date: null, priority: null, plan_hora: null });
+    expect(parsearTarea("Viaje del 14 al 14", hoy).rango).toBeUndefined();
+    expect(parsearTarea("Algo del 30 al 31 de febrero", hoy).rango).toBeUndefined();
+  });
+
   it("lee la hora en que la vas a hacer", () => {
     expect(parsearTarea("Llamar al electricista mañana a las 10", hoy)).toEqual({
       titulo: "Llamar al electricista", due_date: "2026-11-11", priority: null, plan_hora: "10:00",
@@ -161,6 +182,8 @@ describe("un día de la tira de Hoy", () => {
       due_date: null,
       plan_fecha: null,
       plan_hora: null,
+      plan_hasta: null,
+      es_evento: false,
       completed_at: null,
       ...t,
     }) as Tarea;
@@ -172,8 +195,8 @@ describe("un día de la tira de Hoy", () => {
       tarea({ id: "sin-fecha" }),
     ];
     expect(diaDeTarea(tareas[1])).toBe("2026-11-25");
-    expect(tareasDelDia(tareas, "2026-11-27", ZONA).pendientes.map((t) => t.id)).toEqual(["vence-vie"]);
-    expect(tareasDelDia(tareas, "2026-11-25", ZONA).pendientes.map((t) => t.id)).toEqual(["hago-mie-vence-vie"]);
+    expect(tareasDelDia(tareas, "2026-11-27", ZONA, HOY).pendientes.map((t) => t.id)).toEqual(["vence-vie"]);
+    expect(tareasDelDia(tareas, "2026-11-25", ZONA, HOY).pendientes.map((t) => t.id)).toEqual(["hago-mie-vence-vie"]);
   });
 
   it("lo hecho cuenta el día en que se hizo, en la zona del perfil", () => {
@@ -182,10 +205,38 @@ describe("un día de la tira de Hoy", () => {
       tarea({ id: "noche", status: "hecha", completed_at: "2026-11-25T01:30:00Z", due_date: "2026-11-25" }),
       tarea({ id: "tarde", status: "hecha", completed_at: "2026-11-25T18:00:00Z" }),
     ];
-    expect(tareasDelDia(tareas, "2026-11-24", ZONA).hechas.map((t) => t.id)).toEqual(["noche"]);
-    expect(tareasDelDia(tareas, "2026-11-25", ZONA).hechas.map((t) => t.id)).toEqual(["tarde"]);
+    expect(tareasDelDia(tareas, "2026-11-24", ZONA, HOY).hechas.map((t) => t.id)).toEqual(["noche"]);
+    expect(tareasDelDia(tareas, "2026-11-25", ZONA, HOY).hechas.map((t) => t.id)).toEqual(["tarde"]);
     // Hecha, ya no está pendiente en su fecha límite.
-    expect(tareasDelDia(tareas, "2026-11-25", ZONA).pendientes).toEqual([]);
+    expect(tareasDelDia(tareas, "2026-11-25", ZONA, HOY).pendientes).toEqual([]);
+  });
+
+  it("una tarea de varios días cae en cada uno de sus días", () => {
+    const viaje = tarea({ id: "viaje", plan_fecha: "2026-11-27", plan_hasta: "2026-11-29" });
+    expect(["2026-11-26", "2026-11-27", "2026-11-28", "2026-11-29", "2026-11-30"].map((d) => caeEnDia(viaje, d))).toEqual([
+      false, true, true, true, false,
+    ]);
+    expect(tareasDelDia([viaje], "2026-11-28", ZONA, HOY).pendientes.map((t) => t.id)).toEqual(["viaje"]);
+    // Para marcar la tira: solo los días que entran en la semana.
+    expect(diasDeTarea(viaje, "2026-11-23", "2026-11-28")).toEqual(["2026-11-27", "2026-11-28"]);
+    expect(diasDeTarea(tarea({ id: "x", due_date: "2026-11-25" }), "2026-11-23", "2026-11-29")).toEqual(["2026-11-25"]);
+  });
+
+  it("un evento que terminó no queda pendiente; una tarea de varios días sí", () => {
+    const viaje = tarea({ id: "viaje", plan_fecha: "2026-11-20", plan_hasta: "2026-11-22", es_evento: true });
+    const pintar = tarea({ id: "pintar", plan_fecha: "2026-11-20", plan_hasta: "2026-11-22" });
+    expect(eventoTerminado(viaje, "2026-11-22")).toBe(false);
+    expect(eventoTerminado(viaje, "2026-11-23")).toBe(true);
+    expect(eventoTerminado(pintar, "2026-11-23")).toBe(false);
+    expect(eventoTerminado({ ...viaje, status: "hecha" }, "2026-11-23")).toBe(false);
+    expect(tareasDelDia([viaje, pintar], "2026-11-21", ZONA, HOY).pendientes.map((t) => t.id)).toEqual(["pintar"]);
+  });
+
+  it("el rango se lee como «Día 2 de 3»", () => {
+    expect(etiquetaRango("2026-11-26", "2026-11-28", "09:00:00", "2026-11-26")).toBe("Día 1 de 3 · 09:00");
+    expect(etiquetaRango("2026-11-26", "2026-11-28", "09:00:00", "2026-11-27")).toBe("Día 2 de 3");
+    expect(etiquetaRango("2026-11-27", "2026-11-29", null, "2026-11-26")).toBe("Mañana → dom 29");
+    expect(etiquetaRango("2026-11-20", "2026-11-22", null, "2026-11-26")).toBe("Hasta 22 nov");
   });
 
   const rutina: RutinaConId = { id: "r1", weekdays: [1, 2, 3, 4, 5], local_time: "16:30:00", focus: "Repaso", active: true };

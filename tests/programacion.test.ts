@@ -354,6 +354,22 @@ describe("el programador, minuto a minuto", () => {
     servidor.estado().profiles[0].agent_config = { avisar_tareas: false };
     expect(await tick("2026-11-10T20:00:30Z")).toMatchObject({ tareas: 0 });
   });
+  it("cierra solos los eventos cuando termina su último día, en la zona de la persona", async () => {
+    const viaje = servidor.sembrar("tasks", { project_id: "p", title: "Viaje", plan_fecha: "2026-11-07", plan_hasta: "2026-11-09", es_evento: true });
+    const congreso = servidor.sembrar("tasks", { project_id: "p", title: "Congreso", plan_fecha: "2026-11-09", plan_hasta: "2026-11-11", es_evento: true });
+    const pintar = servidor.sembrar("tasks", { project_id: "p", title: "Pintar", plan_fecha: "2026-11-07", plan_hasta: "2026-11-09" });
+    const tarea = (id: string) => servidor.estado().tasks.find((t) => t.id === id)!;
+
+    // 23:30 del 9 en Montevideo: el viaje todavía no terminó.
+    expect(await tick("2026-11-10T02:30:00Z")).toMatchObject({ eventos: 0 });
+    // 00:10 del 10: terminó. Queda hecho a las 23:59 del 9, no a la hora en que corrió el programador.
+    expect(await tick("2026-11-10T03:10:00Z")).toMatchObject({ eventos: 1 });
+    expect(tarea(viaje.id)).toMatchObject({ status: "hecha", completed_at: "2026-11-10T02:59:00.000Z" });
+    // El congreso sigue; lo que no es evento no se cierra solo.
+    expect(tarea(congreso.id).status).toBe("pendiente");
+    expect(tarea(pintar.id).status).toBe("pendiente");
+    expect(await tick("2026-11-10T03:11:00Z")).toMatchObject({ eventos: 0 }); // no lo repite
+  });
 });
 
 describe("tareas con hora", () => {

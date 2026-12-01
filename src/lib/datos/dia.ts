@@ -1,5 +1,5 @@
 import { partesEnZona } from "@/lib/programacion/horarios";
-import { diaSemana, fechaEnZona } from "./fechas";
+import { diaSemana, fechaEnZona, sumarDias } from "./fechas";
 import type { RutinaLlamada } from "./proxima-llamada";
 import type { Tarea } from "./tipos";
 
@@ -14,10 +14,43 @@ import type { Tarea } from "./tipos";
  */
 export const diaDeTarea = (t: Pick<Tarea, "plan_fecha" | "due_date">): string | null => t.plan_fecha ?? t.due_date;
 
+type ConPlan = Pick<Tarea, "plan_fecha" | "plan_hasta" | "due_date">;
+
+/** Si la tarea cae ese día. Una tarea de varios días cae en cada uno de sus días. */
+export function caeEnDia(t: ConPlan, dia: string): boolean {
+  if (t.plan_fecha && t.plan_hasta) return t.plan_fecha <= dia && dia <= t.plan_hasta;
+  return diaDeTarea(t) === dia;
+}
+
+/** Los días de la tarea entre `desde` y `hasta` (los dos incluidos), para marcar la tira o el Calendario. */
+export function diasDeTarea(t: ConPlan, desde: string, hasta: string): string[] {
+  if (!(t.plan_fecha && t.plan_hasta)) {
+    const dia = diaDeTarea(t);
+    return dia && dia >= desde && dia <= hasta ? [dia] : [];
+  }
+  const dias: string[] = [];
+  const fin = t.plan_hasta < hasta ? t.plan_hasta : hasta;
+  for (let d = t.plan_fecha > desde ? t.plan_fecha : desde; d <= fin; d = sumarDias(d, 1)) dias.push(d);
+  return dias;
+}
+
+/**
+ * Un evento (viaje, congreso) cuyo último día ya pasó. El programador lo marca
+ * como hecho; mientras tanto no se muestra como pendiente.
+ */
+export function eventoTerminado(t: Pick<Tarea, "es_evento" | "status" | "plan_fecha" | "plan_hasta">, hoy: string): boolean {
+  return t.es_evento && t.status !== "hecha" && (t.plan_hasta ?? t.plan_fecha ?? "9999-12-31") < hoy;
+}
+
 /** Las tareas sin hacer que caen ese día y las que se hicieron ese día (en la zona del perfil). */
-export function tareasDelDia(tareas: Tarea[], dia: string, zona: string): { pendientes: Tarea[]; hechas: Tarea[] } {
+export function tareasDelDia(
+  tareas: Tarea[],
+  dia: string,
+  zona: string,
+  hoy: string,
+): { pendientes: Tarea[]; hechas: Tarea[] } {
   return {
-    pendientes: tareas.filter((t) => t.status !== "hecha" && diaDeTarea(t) === dia),
+    pendientes: tareas.filter((t) => t.status !== "hecha" && !eventoTerminado(t, hoy) && caeEnDia(t, dia)),
     hechas: tareas.filter(
       (t) => t.status === "hecha" && t.completed_at !== null && fechaEnZona(t.completed_at, zona) === dia,
     ),

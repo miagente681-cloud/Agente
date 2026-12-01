@@ -27,18 +27,18 @@ const COLUMNAS_PROYECTO =
   "id,area_id,name,goal,description,status,priority,due_date,sort_order,created_at";
 export const COLUMNAS_TAREA =
   "id,project_id,parent_id,title,description,status,priority,due_date,due_set_by," +
-  "effort_minutes,blocked_reason,plan_fecha,plan_hora,sort_order,completed_at,status_changed_at,archived_at,created_at";
+  "effort_minutes,blocked_reason,plan_fecha,plan_hora,plan_hasta,es_evento,sort_order,completed_at,status_changed_at,archived_at,created_at";
 
 export type Filtro = { areaId: string | null; proyectoId: string | null };
 type Aviso = { id: number; texto: string; accion?: { nombre: string; hacer: () => void } };
 
 export type NuevaTarea = Pick<Tarea, "project_id" | "title"> &
-  Partial<Pick<Tarea, "parent_id" | "status" | "priority" | "due_date" | "plan_fecha" | "plan_hora" | "sort_order">>;
+  Partial<Pick<Tarea, "parent_id" | "status" | "priority" | "due_date" | "plan_fecha" | "plan_hora" | "plan_hasta" | "es_evento" | "sort_order">>;
 export type CambiosTarea = Partial<
   Pick<
     Tarea,
     | "project_id" | "title" | "description" | "status" | "priority" | "due_date"
-    | "effort_minutes" | "blocked_reason" | "plan_fecha" | "plan_hora" | "sort_order"
+    | "effort_minutes" | "blocked_reason" | "plan_fecha" | "plan_hora" | "plan_hasta" | "es_evento" | "sort_order"
   >
 >;
 export type NuevoProyecto = Pick<Proyecto, "name"> &
@@ -288,6 +288,8 @@ export function ProveedorDatos({ children }: { children: ReactNode }) {
         blocked_reason: null,
         plan_fecha: null,
         plan_hora: null,
+        plan_hasta: null,
+        es_evento: false,
         // Las nuevas van al final: el tiempo siempre crece.
         sort_order: Date.now() / 1000,
         archived_at: null,

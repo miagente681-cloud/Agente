@@ -1,4 +1,4 @@
-import { diferenciaDias, etiquetaFecha, etiquetaPlan, fechaLarga } from "@/lib/datos/fechas";
+import { diferenciaDias, etiquetaFecha, etiquetaPlan, etiquetaRango, fechaLarga } from "@/lib/datos/fechas";
 import type { Tarea } from "@/lib/datos/tipos";
 import { cuandoLegible, partesEnZona } from "@/lib/programacion/horarios";
 import { corto, type Instantanea, type Sesion } from "./datos";
@@ -58,8 +58,21 @@ function lineaTarea(t: Tarea, hoy: string, proyecto: string | undefined, ahora: 
     partes.push(dif < 0 ? `VENCIDA hace ${-dif} d` : `vence ${etiquetaFecha(t.due_date, hoy).toLowerCase()}`);
   }
   if (t.plan_fecha && t.status !== "hecha") {
-    const pasada = t.plan_fecha < hoy;
-    partes.push(`${pasada ? "la iba a hacer" : "la hace"} ${etiquetaPlan(t.plan_fecha, t.plan_hora, hoy).toLowerCase()}`);
+    if (t.plan_hasta) {
+      // Varios días: «la hace del jue 10 al sáb 12» o «la hace (día 2 de 3)».
+      const pasada = t.plan_hasta < hoy;
+      partes.push(
+        pasada
+          ? `la iba a hacer hasta el ${etiquetaFecha(t.plan_hasta, hoy).toLowerCase()}`
+          : t.plan_fecha <= hoy
+            ? `la hace (${etiquetaRango(t.plan_fecha, t.plan_hasta, t.plan_hora, hoy).toLowerCase()})`
+            : `la hace del ${etiquetaFecha(t.plan_fecha, hoy).toLowerCase()} al ${etiquetaFecha(t.plan_hasta, hoy).toLowerCase()}`,
+      );
+    } else {
+      const pasada = t.plan_fecha < hoy;
+      partes.push(`${pasada ? "la iba a hacer" : "la hace"} ${etiquetaPlan(t.plan_fecha, t.plan_hora, hoy).toLowerCase()}`);
+    }
+    if (t.es_evento) partes.push("evento (se cierra solo al terminar)");
   }
   if (t.priority === 1) partes.push("P1");
   if (t.status === "en_curso") {

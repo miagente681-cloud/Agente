@@ -112,3 +112,15 @@ export function etiquetaPlan(fecha: string, hora: string | null, hoy: string): s
   if (!hora) return dia;
   return fecha === hoy ? horaCorta(hora) : `${dia} ${horaCorta(hora)}`;
 }
+
+/**
+ * Cuándo la persona hace una tarea de varios días: «Día 2 de 3» mientras
+ * dura (con la hora el primer día), «jue 10 → sáb 12» antes de empezar y
+ * «Hasta sáb 12» si ya terminó sin tildarla.
+ */
+export function etiquetaRango(desde: string, hasta: string, hora: string | null, hoy: string): string {
+  if (hoy < desde) return `${etiquetaFecha(desde, hoy)} → ${etiquetaFecha(hasta, hoy).toLowerCase()}`;
+  if (hoy > hasta) return `Hasta ${etiquetaFecha(hasta, hoy).toLowerCase()}`;
+  const dia = `Día ${diferenciaDias(desde, hoy) + 1} de ${diferenciaDias(desde, hasta) + 1}`;
+  return hora && hoy === desde ? `${dia} · ${horaCorta(hora)}` : dia;
+}

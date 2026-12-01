@@ -402,6 +402,22 @@ La persona preguntó si podía tener widgets de la app en el iPhone. Una app web
 | Migración | `0010_widget.sql` crea la tabla `claves_widget`. Al publicarlo no se pudo aplicar desde la sesión (Supabase respondió que faltaban permisos): mientras no exista, Configuración avisa «falta crear la tabla del widget» en lugar de romper. |
 | Cómo se probó | El código del widget se corre en las pruebas contra una imitación estricta de Scriptable (falla si usa algo que la imitación no tiene) en todos los tamaños, sin conexión y con la clave mala. La recorrida crea la clave en Configuración, pide el resumen con ella como lo haría el widget y comprueba que al anularla deja de andar. **Sin probar en Scriptable de verdad**: lo que la imitación da por cierto de Scriptable sale de su documentación. |
 
+## Tareas de varios días y eventos (pedido el 1/12/2026)
+
+La persona pidió poder marcar varios días con una misma tarea (por ejemplo, un viaje de tres días) en lugar de crear una por día. Se le preguntó qué pasa si termina el último día y no la tildó: eligió **decidirlo en cada tarea** con «Es un evento».
+
+| Tema | Decisión |
+|---|---|
+| Dato nuevo | Migración 0011: `tasks.plan_hasta` (último día; `plan_fecha` es el primero) y `tasks.es_evento`. El rango termina después de empezar y dura como mucho un año; un evento necesita su día. Un evento puede ser de un solo día. |
+| Se tilda una vez | Es una sola tarea: aparece en cada día del rango y se marca hecha una vez. Para repetir algo todos los días haría falta otra cosa (tareas que se repiten), que no se pidió. |
+| Eventos | «Es un evento» (viaje, congreso): cuando termina su último día, el programador la marca hecha, con la hora de cierre a las 23:59 de ese día. Mientras el programador no corre, las pantallas y el widget ya no la muestran como pendiente. Las demás tareas de varios días siguen en Hoy hasta que se tilden, como cualquier tarea planificada. |
+| Informes | No cuentan los eventos: no son trabajo hecho ni atrasado, y sumarlos inflaría «hechas». |
+| Dónde se ve | Hoy: en la sección «Hoy» cada día del rango, con «Día 2 de 3». La tira de la semana marca todos sus días y el día elegido la lista. Calendario: en cada casilla, como una barra (el título se ve entero el primer día y tenue en los siguientes); va primera en cada casilla para que la barra quede alineada y no se esconda en «más». Filas: «jue 10 → sáb 12» antes de empezar, «Día 2 de 3» mientras dura, «Hasta sáb 12» si terminó sin tildarla; los eventos dicen «Evento». |
+| Hora | Si tiene hora, es la del primer día, y el aviso «es la hora» sale ese día. |
+| Cómo se carga | Detalle de la tarea: «Hasta, si dura varios días» y «Es un evento». Al cambiar el primer día, el rango se corre entero. Alta en una línea: «del 10 al 12», «del 10 al 12 de diciembre», «del vie al dom», «14/12 al 16/12». Dos números solos necesitan «del» («Leer capítulos 3 al 5» no es un rango). Desde el alta en una línea no se marca evento: se tilda en el detalle. Calendario: arrastrarla corre el rango entero tantos días como se movió. |
+| Agente | `hacer` acepta «AAAA-MM-DD/AAAA-MM-DD» (con hora opcional en el primero) y hay un parámetro `evento`. Para seguir bajo el cupo de las definiciones se acortaron las descripciones de `crear_tarea`, `actualizar_proyecto`, `reprogramar_llamada`, `actualizar_rutina` y `armar_informe` (esta última repetía una regla que ya está en las instrucciones). |
+| Widget | Las tareas de varios días están en «hoy» mientras duran; un evento terminado no aparece. |
+
 ## Despliegue
 
 - **Proyecto de Vercel `miagente`** (equipo MiAgente), enlazado a `miagente681-cloud/Agente`. El repo estaba vacío: el código de la fase 1 se trajo desde `Emontone21/MiAg` con su historial.

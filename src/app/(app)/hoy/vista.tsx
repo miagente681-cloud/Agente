@@ -8,7 +8,7 @@ import { EstadoDatos, Filtro } from "@/components/filtro";
 import { AltaRapida } from "@/components/tareas/alta-rapida";
 import { EncabezadoPagina, Vacio } from "@/components/ui/varios";
 import { porHoraDelDia, porPrioridad, useDatos, useTareasVisibles } from "@/lib/datos/almacen";
-import { diaDeTarea } from "@/lib/datos/dia";
+import { diasDeTarea, eventoTerminado } from "@/lib/datos/dia";
 import { domingoDe, fechaEnZona, fechaLarga, lunesDe, sumarDias } from "@/lib/datos/fechas";
 import type { Tarea } from "@/lib/datos/tipos";
 import { DetalleDia, Seccion } from "./dia";
@@ -93,7 +93,8 @@ export function VistaHoy() {
   // Tocar hoy en la tira es volver a la vista de hoy.
   const elegirDia = (dia: string) => setVista(dia === hoy ? { rango: "hoy" } : { rango: "dia", dia });
 
-  const abiertas = visibles.filter((t) => t.status !== "hecha").sort(porPrioridad);
+  // Un evento que ya terminó (un viaje) no queda pendiente: el programador lo cierra solo.
+  const abiertas = visibles.filter((t) => t.status !== "hecha" && !eventoTerminado(t, hoy)).sort(porPrioridad);
   const vencidas = abiertas.filter((t) => t.due_date && t.due_date < hoy);
   const yaListadas = new Set(vencidas.map((t) => t.id));
   // Lo de hoy: lo que vence hoy y lo que planificaste hacer hoy (o un día que
@@ -121,12 +122,8 @@ export function VistaHoy() {
   for (let d = sumarDias(hoy, 1); d <= finSemana; d = sumarDias(d, 1)) dias.push(d);
 
   // Días de esta semana con algo sin hacer, para marcarlos en la tira.
-  const conTareas = new Set(
-    abiertas.flatMap((t) => {
-      const dia = diaDeTarea(t);
-      return dia ? [dia] : [];
-    }),
-  );
+  // Una tarea de varios días marca cada uno de sus días.
+  const conTareas = new Set(abiertas.flatMap((t) => diasDeTarea(t, lunesDe(hoy), finSemana)));
 
   // Un día de la tira tiene su propio aviso cuando no hay nada (en DetalleDia).
   const nada =

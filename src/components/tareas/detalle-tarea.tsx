@@ -6,8 +6,8 @@ import { useState, type FormEvent } from "react";
 import { Boton } from "@/components/ui/boton";
 import { AreaTexto, Campo, Entrada, Selector } from "@/components/ui/campo";
 import { Dialogo } from "@/components/ui/dialogo";
-import { useDatos } from "@/lib/datos/almacen";
-import { horaCorta } from "@/lib/datos/fechas";
+import { useDatos, type CambiosTarea } from "@/lib/datos/almacen";
+import { diferenciaDias, etiquetaFecha, horaCorta, sumarDias } from "@/lib/datos/fechas";
 import { ESTADOS_TAREA, PRIORIDADES, type EstadoTarea, type Tarea } from "@/lib/datos/tipos";
 import { Casilla } from "./fila-tarea";
 
@@ -27,8 +27,35 @@ export function DetalleTarea() {
   );
 }
 
+/** Un rango válido: termina después de empezar y dura como mucho un año (igual que en la base). */
+const rangoValido = (desde: string, hasta: string) => hasta > desde && diferenciaDias(desde, hasta) <= 366;
+
+/**
+ * Cambia el primer día. Sin día no hay hora, rango ni evento. Si la tarea dura
+ * varios días, el rango se corre entero: conserva cuántos días dura.
+ */
+function cambiarPrimerDia(tarea: Tarea, dia: string | null): CambiosTarea {
+  if (!dia) return { plan_fecha: null, plan_hora: null, plan_hasta: null, es_evento: false };
+  if (!tarea.plan_fecha || !tarea.plan_hasta) return { plan_fecha: dia };
+  return { plan_fecha: dia, plan_hasta: sumarDias(dia, diferenciaDias(tarea.plan_fecha, tarea.plan_hasta)) };
+}
+
+function ayudaPlan(tarea: Tarea, hoy: string): string {
+  if (!tarea.plan_fecha) return "Opcional. Es cuándo pensás hacerla, aparte de la fecha límite.";
+  const partes: string[] = [];
+  if (tarea.plan_hasta) {
+    partes.push(
+      `Aparece en Hoy cada día, del ${etiquetaFecha(tarea.plan_fecha, hoy).toLowerCase()} al ${etiquetaFecha(tarea.plan_hasta, hoy).toLowerCase()}, y se tilda una sola vez.`,
+    );
+  }
+  if (tarea.es_evento) partes.push("Es un evento: cuando termina el último día se cierra sola.");
+  else if (tarea.plan_hasta) partes.push("Si es un viaje o algo que no se tilda, marcala como evento.");
+  if (tarea.plan_hora) partes.push(`A esa hora${tarea.plan_hasta ? " del primer día" : ""} te aviso con una notificación.`);
+  return partes.join(" ") || "Si dura varios días, poné hasta cuándo.";
+}
+
 function Formulario({ tarea }: { tarea: Tarea }) {
-  const { hoy, proyectos, tareas, editarTarea, archivarTarea, borrarTarea, abrirTarea } = useDatos();
+  const { hoy, proyectos, tareas, editarTarea, archivarTarea, borrarTarea, abrirTarea, avisar } = useDatos();
   const [titulo, setTitulo] = useState(tarea.title);
   const [descripcion, setDescripcion] = useState(tarea.description ?? "");
   const [motivo, setMotivo] = useState(tarea.blocked_reason ?? "");
@@ -148,13 +175,7 @@ function Formulario({ tarea }: { tarea: Tarea }) {
             id="tarea-plan-dia"
             type="date"
             value={tarea.plan_fecha ?? ""}
-            onChange={(e) =>
-              void editarTarea(
-                tarea.id,
-                // Sin día no puede haber hora.
-                e.target.value ? { plan_fecha: e.target.value } : { plan_fecha: null, plan_hora: null },
-              )
-            }
+            onChange={(e) => void editarTarea(tarea.id, cambiarPrimerDia(tarea, e.target.value || null))}
           />
           <label htmlFor="tarea-plan-hora" className="sr-only">Hora en que la hacés</label>
           <Entrada
@@ -170,12 +191,35 @@ function Formulario({ tarea }: { tarea: Tarea }) {
               )
             }
           />
+          <label htmlFor="tarea-plan-hasta" className="col-span-2 -mb-1.5 mt-1 text-[13px] text-texto-2">
+            Hasta, si dura varios días
+          </label>
+          <Entrada
+            id="tarea-plan-hasta"
+            type="date"
+            disabled={!tarea.plan_fecha}
+            min={tarea.plan_fecha ? sumarDias(tarea.plan_fecha, 1) : undefined}
+            value={tarea.plan_hasta ?? ""}
+            onChange={(e) => {
+              const hasta = e.target.value || null;
+              if (hasta && !(tarea.plan_fecha && rangoValido(tarea.plan_fecha, hasta))) {
+                return avisar("El último día tiene que ser después del primero, y dentro del año.");
+              }
+              void editarTarea(tarea.id, { plan_hasta: hasta });
+            }}
+          />
+          <label className="flex cursor-pointer items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              checked={tarea.es_evento}
+              disabled={!tarea.plan_fecha}
+              onChange={(e) => void editarTarea(tarea.id, { es_evento: e.target.checked })}
+              className="h-4 w-4 shrink-0 accent-[var(--color-acento)]"
+            />
+            Es un evento
+          </label>
         </div>
-        <p className="text-[13px] text-texto-3">
-          {tarea.plan_hora
-            ? "A esa hora te aviso con una notificación."
-            : "Opcional. Es cuándo pensás hacerla, aparte de la fecha límite."}
-        </p>
+        <p className="text-[13px] text-texto-3">{ayudaPlan(tarea, hoy)}</p>
       </fieldset>
 
       {tarea.status === "bloqueada" ? (

@@ -41,6 +41,10 @@ export type Tarea = {
   plan_fecha: string | null;
   /** Hora de ese día, "HH:MM:SS", en la zona del perfil. */
   plan_hora: string | null;
+  /** Último día, si la tarea dura varios días (`plan_fecha` es el primero). */
+  plan_hasta: string | null;
+  /** Un evento (viaje, congreso) no se tilda: se cierra solo cuando termina su último día. */
+  es_evento: boolean;
   sort_order: number;
   completed_at: string | null;
   status_changed_at: string;

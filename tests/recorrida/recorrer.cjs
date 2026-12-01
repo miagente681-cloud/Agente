@@ -259,6 +259,33 @@ async function main() {
     afirmar((await pagina.getByRole("button", { name: "Hoy", exact: true }).getAttribute("aria-pressed")) === "true",
       "tocar hoy en la tira vuelve a la vista de hoy");
 
+    console.log("Tareas de varios días");
+    const diaMes = (f) => `${Number(f.slice(8))}/${Number(f.slice(5, 7))}`;
+    const altaViaje = pagina.getByLabel("Nueva tarea", { exact: true });
+    await altaViaje.fill(`Viaje a Rocha ${diaMes(fechaMvd(0))} al ${diaMes(fechaMvd(2))}`);
+    await pagina.getByText(/^Del hoy al /).waitFor();
+    await altaViaje.press("Enter");
+    const filaViaje = pagina.getByRole("listitem").filter({ hasText: "Viaje a Rocha" });
+    await filaViaje.getByText("Día 1 de 3").waitFor();
+    const viaje = (await estado()).tasks.find((t) => t.title === "Viaje a Rocha");
+    afirmar(viaje?.plan_fecha === fechaMvd(0) && viaje.plan_hasta === fechaMvd(2) && viaje.due_date === null,
+      "el alta en una línea lee varios días («1/12 al 3/12») y la tarea aparece en Hoy como «Día 1 de 3»");
+    await filaViaje.getByRole("button", { name: /Viaje a Rocha/ }).click();
+    afirmar((await pagina.getByLabel("Hasta, si dura varios días").inputValue()) === fechaMvd(2), "el detalle muestra hasta cuándo dura");
+    await pagina.getByRole("checkbox", { name: "Es un evento" }).check();
+    await pagina.getByText("Es un evento: cuando termina el último día se cierra sola.").waitFor();
+    let esEvento = false;
+    for (let i = 0; i < 50 && !esEvento; i++) {
+      esEvento = (await estado()).tasks.find((t) => t.title === "Viaje a Rocha")?.es_evento === true;
+      if (!esEvento) await new Promise((r) => setTimeout(r, 100));
+    }
+    afirmar(esEvento, "una tarea de varios días se marca como evento desde el detalle");
+    await pagina.getByRole("button", { name: "Cerrar" }).click();
+    await pagina.goto(BASE + "/calendario");
+    await pagina.getByRole("heading", { name: "Calendario", level: 1 }).waitFor();
+    afirmar((await pagina.getByText("Viaje a Rocha", { exact: true }).count()) >= 3, "en el Calendario aparece en cada uno de sus días");
+    await captura("04b-varios-dias");
+
     console.log("Tablero");
     await pagina.goto(BASE + "/tablero");
     const tarjeta = pagina.getByRole("button", { name: /Pedir presupuesto al plomero/ });

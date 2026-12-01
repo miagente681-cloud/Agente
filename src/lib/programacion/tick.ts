@@ -1,8 +1,8 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { destinoPushValido } from "@/lib/push/destinos";
 import {
-  ajustesDe, cuandoLegible, decidir, recordatoriosPendientes, tareasPorAvisar,
-  type RecordatorioP, type RutinaP, type SesionP, type TareaConHoraP, type Ventana,
+  ajustesDe, cuandoLegible, decidir, eventosPorCerrar, recordatoriosPendientes, tareasPorAvisar,
+  type EventoAbiertoP, type RecordatorioP, type RutinaP, type SesionP, type TareaConHoraP, type Ventana,
 } from "./horarios";
 
 /**
@@ -51,6 +51,8 @@ export type ResumenTick = {
   recordatorios: number;
   /** Tareas avisadas porque llegó la hora en que la persona las iba a hacer. */
   tareas: number;
+  /** Eventos (viajes, congresos) cerrados porque terminó su último día. */
+  eventos: number;
   /** Avisos que no se mandaron porque se acabó el tiempo de esta corrida. */
   postergados: number;
 };
@@ -77,7 +79,7 @@ export async function correrTick(p: {
   reloj?: () => number;
 }): Promise<ResumenTick> {
   const { admin, ahora } = p;
-  const resumen: ResumenTick = { creadas: 0, notificadas: 0, reprogramadas: 0, perdidas: 0, cerradas: 0, avisos: 0, recordatorios: 0, tareas: 0, postergados: 0 };
+  const resumen: ResumenTick = { creadas: 0, notificadas: 0, reprogramadas: 0, perdidas: 0, cerradas: 0, avisos: 0, recordatorios: 0, tareas: 0, eventos: 0, postergados: 0 };
   const reloj = p.reloj ?? Date.now;
   const limiteEnvios = reloj() + (p.tiempoEnviosMs ?? TIEMPO_ENVIOS_POR_CORRIDA_MS);
   const ahoraISO = ahora.toISOString();
@@ -186,6 +188,35 @@ export async function correrTick(p: {
           },
         ]);
         if (enviados) resumen.tareas++;
+      }
+    }
+  }
+
+  // Eventos que terminaron: se cierran solos (la persona no los tilda).
+  const { data: abiertos } = await admin
+    .from("tasks")
+    .select("id,user_id,plan_fecha,plan_hasta")
+    .eq("es_evento", true)
+    .is("archived_at", null)
+    .neq("status", "hecha")
+    // Ninguno que empiece después de mañana (en UTC) pudo haber terminado.
+    .lte("plan_fecha", new Date(ahora.getTime() + 36 * 3_600_000).toISOString().slice(0, 10))
+    .limit(2000);
+  const eventos = (abiertos ?? []) as (EventoAbiertoP & { user_id: string })[];
+  if (eventos.length) {
+    const duenos = [...new Set(eventos.map((e) => e.user_id))];
+    const { data: perfilesEventos } = await admin.from("profiles").select("user_id,timezone").in("user_id", duenos);
+    for (const perfil of (perfilesEventos ?? []) as { user_id: string; timezone: string }[]) {
+      const terminados = eventosPorCerrar(ahora, perfil.timezone, eventos.filter((e) => e.user_id === perfil.user_id));
+      for (const { evento, cerradoEn } of terminados) {
+        const { data: cerrado } = await admin
+          .from("tasks")
+          .update({ status: "hecha", completed_at: cerradoEn })
+          .eq("id", evento.id)
+          .eq("user_id", perfil.user_id)
+          .neq("status", "hecha")
+          .select("id");
+        if (cerrado?.length) resumen.eventos++;
       }
     }
   }

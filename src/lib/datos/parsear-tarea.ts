@@ -1,4 +1,4 @@
-import { diaSemana, fechaValida, sumarDias } from "./fechas";
+import { diaSemana, diferenciaDias, fechaValida, sumarDias } from "./fechas";
 
 export type TareaParseada = {
   titulo: string;
@@ -6,6 +6,8 @@ export type TareaParseada = {
   priority: number | null;
   /** Hora en que la vas a hacer, "HH:MM". */
   plan_hora: string | null;
+  /** Si dura varios días («Viaje del 10 al 12»): el primero y el último. */
+  rango?: { desde: string; hasta: string };
 };
 
 const DIAS: Record<string, number> = {
@@ -20,13 +22,15 @@ const sinTildes = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, 
  * FINAL del texto ("Pintar el cuarto vie a las 15 p1"), para no comerse
  * palabras del título como en "Preparar la reunión de mañana con Ana".
  * Entiende: hoy, mañana, día de la semana (el próximo), 14/11, 14/11/2027,
- * p1 a p4, y la hora como 15:30, 15hs, 9h o «a las 15».
+ * p1 a p4, la hora como 15:30, 15hs, 9h o «a las 15», y varios días como
+ * «del 10 al 12», «del 10 al 12 de diciembre», «del vie al dom» o «14/12 al 16/12».
  */
 export function parsearTarea(texto: string, hoy: string): TareaParseada {
   const palabras = texto.trim().split(/\s+/).filter(Boolean);
   let due_date: string | null = null;
   let priority: number | null = null;
   let plan_hora: string | null = null;
+  let rango: TareaParseada["rango"];
 
   while (palabras.length > 1) {
     const ultima = sinTildes(palabras[palabras.length - 1]);
@@ -34,6 +38,13 @@ export function parsearTarea(texto: string, hoy: string): TareaParseada {
     if (prioridad && priority === null) {
       priority = Number(prioridad[1]);
       palabras.pop();
+      continue;
+    }
+    // Antes que la fecha suelta: «del vie al dom» termina en un día que también es fecha.
+    const varios = rango === undefined && due_date === null ? leerRango(palabras.map(sinTildes), hoy) : null;
+    if (varios && palabras.length > varios.palabras) {
+      rango = { desde: varios.desde, hasta: varios.hasta };
+      palabras.splice(palabras.length - varios.palabras, varios.palabras);
       continue;
     }
     if (due_date === null && leerFecha(ultima, hoy)) {
@@ -50,7 +61,87 @@ export function parsearTarea(texto: string, hoy: string): TareaParseada {
     }
     break;
   }
-  return { titulo: palabras.join(" "), due_date, priority, plan_hora };
+  return { titulo: palabras.join(" "), due_date, priority, plan_hora, ...(rango ? { rango } : {}) };
+}
+
+const MESES_NOMBRES: Record<string, number> = {
+  enero: 1, febrero: 2, marzo: 3, abril: 4, mayo: 5, junio: 6, julio: 7, agosto: 8,
+  septiembre: 9, setiembre: 9, octubre: 10, noviembre: 11, diciembre: 12,
+};
+
+/** El próximo día `n` de un mes desde hoy (este mes si todavía no pasó). */
+function proximoDiaDelMes(n: number, hoy: string): string | null {
+  let anio = Number(hoy.slice(0, 4));
+  let mes = Number(hoy.slice(5, 7));
+  for (let i = 0; i < 3; i++) {
+    const f = fechaValida(anio, mes, n);
+    if (f && f >= hoy) return f;
+    mes = mes === 12 ? 1 : mes + 1;
+    if (mes === 1) anio++;
+  }
+  return null;
+}
+
+/**
+ * Varios días al final de las palabras («del 10 al 12», «del 30 de noviembre
+ * al 2 de diciembre», «del vie al dom»), y cuántas palabras ocupa. Dos números
+ * solos necesitan «del» delante: «capítulos 3 al 5» no es un rango de días.
+ */
+function leerRango(palabras: string[], hoy: string): { desde: string; hasta: string; palabras: number } | null {
+  let i = palabras.length - 1;
+  const tomarMes = (): number | null => {
+    if (i >= 1 && palabras[i] in MESES_NOMBRES && palabras[i - 1] === "de") {
+      const mes = MESES_NOMBRES[palabras[i]];
+      i -= 2;
+      return mes;
+    }
+    return null;
+  };
+  const mesHasta = tomarMes();
+  const b = palabras[i--];
+  if (palabras[i] !== "al") return null;
+  i--;
+  const mesDesde = tomarMes();
+  const a = palabras[i--];
+  if (a === undefined || b === undefined) return null;
+  const conDel = palabras[i] === "del" || palabras[i] === "de";
+  if (conDel) i--;
+  const numero = (x: string) => (/^\d{1,2}$/.test(x) ? Number(x) : null);
+  const na = numero(a);
+  const nb = numero(b);
+  if (na !== null && nb !== null && !conDel && mesDesde === null && mesHasta === null) return null;
+
+  // El último día: con mes, este año o el que viene; sin mes, el próximo con ese número.
+  let hasta: string | null;
+  if (nb !== null) {
+    const mes = mesHasta ?? mesDesde;
+    if (mes !== null) {
+      const anio = Number(hoy.slice(0, 4));
+      const esteAnio = fechaValida(anio, mes, nb);
+      hasta = esteAnio && esteAnio >= hoy ? esteAnio : fechaValida(anio + 1, mes, nb);
+    } else hasta = proximoDiaDelMes(nb, hoy);
+  } else hasta = leerFecha(b, hoy);
+  if (!hasta) return null;
+
+  // El primero: un número va en el mes del último (o en el anterior si es más grande).
+  let desde: string | null;
+  if (na !== null) {
+    let anio = Number(hasta.slice(0, 4));
+    let mes = mesDesde ?? Number(hasta.slice(5, 7));
+    if (mesDesde !== null) {
+      if (mesDesde > Number(hasta.slice(5, 7))) anio--;
+    } else if (na > Number(hasta.slice(8))) {
+      mes = mes === 1 ? 12 : mes - 1;
+      if (mes === 12) anio--;
+    }
+    desde = fechaValida(anio, mes, na);
+  } else desde = leerFecha(a, hoy);
+  if (!desde) return null;
+
+  // «del vie al lun»: el lunes que viene después del viernes.
+  if (a in DIAS && b in DIAS && hasta <= desde) hasta = sumarDias(hasta, 7);
+  if (hasta <= desde || diferenciaDias(desde, hasta) > 366) return null;
+  return { desde, hasta, palabras: palabras.length - 1 - i };
 }
 
 /**

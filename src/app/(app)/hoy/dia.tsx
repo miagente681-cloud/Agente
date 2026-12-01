@@ -100,7 +100,7 @@ export function DetalleDia({ dia }: { dia: string }) {
   const llamadas = useLlamadasDelDia(dia);
 
   const yaPaso = dia < hoy;
-  const { pendientes, hechas } = tareasDelDia(visibles, dia, zona);
+  const { pendientes, hechas } = tareasDelDia(visibles, dia, zona, hoy);
   pendientes.sort(porPrioridad).sort(porHoraDelDia(dia));
   const vencen = proyectos.filter((p) => p.due_date === dia);
   const largo = fechaLarga(dia);

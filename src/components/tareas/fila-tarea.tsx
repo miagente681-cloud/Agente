@@ -2,7 +2,7 @@
 
 import { Check, Clock, ListTree, OctagonAlert, Sparkles } from "lucide-react";
 import { useDatos } from "@/lib/datos/almacen";
-import { etiquetaFecha, etiquetaPlan } from "@/lib/datos/fechas";
+import { etiquetaFecha, etiquetaPlan, etiquetaRango } from "@/lib/datos/fechas";
 import type { Tarea } from "@/lib/datos/tipos";
 
 /** Casilla redonda para marcar una tarea como hecha. Área táctil de 44px. */
@@ -68,24 +68,37 @@ export function FechaLimite({ tarea, hoy }: { tarea: Tarea; hoy: string }) {
   );
 }
 
-/** Cuándo pensás hacer la tarea: "15:00", "Mañana 9:30", "mié 19". */
+/**
+ * Cuándo pensás hacer la tarea: "15:00", "Mañana 9:30", "mié 19". Si dura
+ * varios días: "Día 2 de 3", "jue 10 → sáb 12". Un evento lo dice antes.
+ */
 export function MarcaPlan({ tarea, hoy }: { tarea: Tarea; hoy: string }) {
   if (!tarea.plan_fecha || tarea.status === "hecha") return null;
-  // Planificada para un día que ya pasó y sin hacer: se marca para replanificarla.
-  const atrasada = tarea.plan_fecha < hoy;
-  const esHoy = tarea.plan_fecha === hoy;
-  const texto = etiquetaPlan(tarea.plan_fecha, tarea.plan_hora, hoy);
+  const ultimo = tarea.plan_hasta ?? tarea.plan_fecha;
+  // Planificada para días que ya pasaron y sin hacer: se marca para replanificarla.
+  const atrasada = ultimo < hoy;
+  const esHoy = tarea.plan_fecha <= hoy && hoy <= ultimo;
+  const texto = tarea.plan_hasta
+    ? etiquetaRango(tarea.plan_fecha, tarea.plan_hasta, tarea.plan_hora, hoy)
+    : etiquetaPlan(tarea.plan_fecha, tarea.plan_hora, hoy);
   return (
     <span
-      className={`cifra inline-flex items-center gap-1 whitespace-nowrap text-[1.2rem] ${
+      className={`inline-flex items-center gap-1 whitespace-nowrap ${
         atrasada ? "text-aviso" : esHoy ? "text-acento-texto" : "text-texto-2"
       }`}
-      title={atrasada ? "La tenías planificada para un día que ya pasó" : "Cuándo la hacés"}
+      title={
+        atrasada
+          ? "La tenías planificada para días que ya pasaron"
+          : tarea.es_evento
+            ? "Evento: se cierra solo cuando termina"
+            : "Cuándo la hacés"
+      }
     >
+      {tarea.es_evento ? <span className="rotulo !text-current">Evento</span> : null}
       {/* La hora va en la serif de los números; el reloj solo cuando no es para hoy. */}
       {esHoy ? null : <Clock size={11} aria-hidden />}
       <span className="sr-only">La hacés: </span>
-      {texto}
+      <span className={tarea.plan_hasta ? "text-[13px] font-medium" : "cifra text-[1.2rem]"}>{texto}</span>
     </span>
   );
 }

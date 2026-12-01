@@ -91,7 +91,7 @@ Las migraciones de `supabase/migrations/` son la fuente de verdad. Todas las tab
 | Tabla | Qué guarda | Quién escribe |
 |---|---|---|
 | `profiles` | Nombre, zona horaria, `agent_config` (preferencias en JSON), si hizo la entrevista | La persona (y el servidor para marcas) |
-| `areas`, `projects`, `tasks` | El panel. `tasks.parent_id` = subtarea (un nivel). `tasks.plan_fecha` y `plan_hora`: cuándo la persona la va a hacer (aparte de la fecha límite `due_date`); `plan_avisado_para`: para qué instante ya se avisó | La persona y el Agente; el programador marca `plan_avisado_para` |
+| `areas`, `projects`, `tasks` | El panel. `tasks.parent_id` = subtarea (un nivel). `tasks.plan_fecha` y `plan_hora`: cuándo la persona la va a hacer (aparte de la fecha límite `due_date`); `plan_hasta`: último día si dura varios días; `es_evento`: se cierra sola al terminar; `plan_avisado_para`: para qué instante ya se avisó | La persona y el Agente; el programador marca `plan_avisado_para` y cierra los eventos terminados |
 | `project_log` | Bitácora de cada proyecto | La persona y el Agente |
 | `memories` | Lo que el Agente sabe de la persona | El Agente y la persona |
 | `sessions` | Cada conversación: `kind` (chat, onboarding, llamada_programada), `channel` (voz, texto), estado, resumen, compromisos | Ver nota abajo |
@@ -310,6 +310,7 @@ La llamada en vivo se prueba en ese navegador con un micrófono de mentira (el d
 | Cambiar cómo se lee una tarea escrita en una línea (fecha, hora, prioridad) | `lib/datos/parsear-tarea.ts` (y sus pruebas en `tests/datos.test.ts`) |
 | Cambiar qué se ve al tocar un día de la tira de Hoy | `app/(app)/hoy/dia.tsx` (pantalla) y `lib/datos/dia.ts` (qué tareas y llamadas caen ese día, con pruebas en `tests/datos.test.ts`) |
 | Cambiar dónde cae una tarjeta al soltarla en el Tablero | `lib/datos/arrastre.ts` (con pruebas en `tests/datos.test.ts`) |
+| Cambiar en qué días aparece una tarea de varios días, o cuándo se cierra un evento | Días: `lib/datos/dia.ts` (`caeEnDia`, `diasDeTarea`, `eventoTerminado`). Cierre: `eventosPorCerrar` en `lib/programacion/horarios.ts`, que usa `tick.ts`. Alta en una línea: `leerRango` en `lib/datos/parsear-tarea.ts` |
 | Cambiar qué muestra el widget del teléfono | Los datos: `lib/widget/resumen.ts`. Cómo se ve: `lib/widget/guion.ts` (el código para Scriptable; probado con una imitación en `tests/widget.test.ts`). Quien ya lo tiene instalado tiene que pegar el código nuevo. |
 | Agregar un endpoint | `app/api/.../route.ts`: validar con `usuarioActual()`, y si gasta, `frenarSiHaceFalta()` con una clave nueva en `seguridad/frecuencia.ts` |
 | Sumar una integración con clave | Variable en `.env.example` y `CREDENCIALES.md`, entrada en `lib/integraciones.ts`, y que la función degrade si falta |

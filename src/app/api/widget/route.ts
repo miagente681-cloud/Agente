@@ -46,7 +46,7 @@ export async function GET(pedido: Request) {
     admin.from("projects").select("id,name").eq("user_id", usuario).eq("status", "activo"),
     admin
       .from("tasks")
-      .select("project_id,title,status,priority,due_date,plan_fecha,plan_hora,sort_order,completed_at")
+      .select("project_id,title,status,priority,due_date,plan_fecha,plan_hora,plan_hasta,es_evento,sort_order,completed_at")
       .eq("user_id", usuario)
       .is("archived_at", null),
   ]);

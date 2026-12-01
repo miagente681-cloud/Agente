@@ -64,28 +64,46 @@ const fechaOpcional = z.union([fecha, z.literal("ninguna")]).describe("AAAA-MM-D
 const prioridad = z.number().int().min(1).max(4).describe("1 urgente, 2 alta, 3 media, 4 baja");
 /**
  * Cuándo la persona va a hacer una tarea: un día, o un día y una hora (en su
- * zona). Es aparte de la fecha límite. Un solo texto para que la definición
- * entre en el cupo de Groq.
+ * zona), y si dura varios días, «/» y el último. Es aparte de la fecha límite.
+ * Un solo texto para que la definición entre en el cupo de Groq.
  */
 const cuando = z
   .string()
-  .regex(/^\d{4}-\d{2}-\d{2}( \d{2}:\d{2})?$/)
-  .refine((c) => leerCuando(c) !== null, "Usá AAAA-MM-DD o AAAA-MM-DD HH:MM (24 h)")
-  .describe("AAAA-MM-DD, con HH:MM opcional");
+  .regex(/^\d{4}-\d{2}-\d{2}( \d{2}:\d{2})?(\/\d{4}-\d{2}-\d{2})?$/)
+  .refine((c) => leerCuando(c) !== null, "Usá AAAA-MM-DD, AAAA-MM-DD HH:MM o AAAA-MM-DD/AAAA-MM-DD (el último, después del primero)")
+  .describe("AAAA-MM-DD[ HH:MM][/último día]");
 
-/** "2026-11-19 15:00" → { fecha, hora }; null si el día o la hora no existen. */
-export function leerCuando(c: string): { fecha: string; hora: string | null } | null {
-  const [f, h] = c.split(" ");
-  const fecha = fechaValida(...(f.split("-").map(Number) as [number, number, number]));
+type Cuando = { fecha: string; hora: string | null; hasta: string | null };
+
+/**
+ * "2026-11-19 15:00" → { fecha, hora }; "2026-12-10/2026-12-12" → también
+ * `hasta`. Null si el día o la hora no existen, o si el rango no es válido.
+ */
+export function leerCuando(c: string): Cuando | null {
+  const [inicio, fin] = c.split("/");
+  const [f, h] = inicio.split(" ");
+  const aFecha = (x: string) => fechaValida(...(x.split("-").map(Number) as [number, number, number]));
+  const fecha = aFecha(f);
   if (!fecha) return null;
-  if (!h) return { fecha, hora: null };
-  return /^([01]\d|2[0-3]):[0-5]\d$/.test(h) ? { fecha, hora: h } : null;
+  if (h && !/^([01]\d|2[0-3]):[0-5]\d$/.test(h)) return null;
+  let hasta: string | null = null;
+  if (fin) {
+    hasta = aFecha(fin);
+    // Igual que en la base: termina después de empezar y dura como mucho un año.
+    if (!hasta || hasta <= fecha || diferenciaDias(fecha, hasta) > 366) return null;
+  }
+  return { fecha, hora: h ?? null, hasta };
 }
 
-/** "el jueves 19 a las 15:00", para el resumen de un cambio. */
-const decirCuando = (fecha: string, hora: string | null, hoy: string) =>
-  `${fecha === hoy ? "hoy" : etiquetaFecha(fecha, hoy).toLowerCase()}${hora ? ` a las ${horaCorta(hora)}` : ""}`;
+/** "el jueves 19 a las 15:00" o "del jue 10 al sáb 12", para el resumen de un cambio. */
+const decirCuando = (plan: Cuando, hoy: string) => {
+  const dia = (f: string) => (f === hoy ? "hoy" : etiquetaFecha(f, hoy).toLowerCase());
+  const hora = plan.hora ? ` a las ${horaCorta(plan.hora)}` : "";
+  return plan.hasta ? `del ${dia(plan.fecha)}${hora} al ${dia(plan.hasta)}` : `${dia(plan.fecha)}${hora}`;
+};
 const texto = (max: number) => z.string().trim().min(1).max(max);
+/** Un evento (viaje, congreso) no se tilda: se cierra solo cuando termina su último día. */
+const evento = z.boolean().describe("Viaje, congreso: se cierra sola");
 
 export async function registrar(
   ctx: Contexto,
@@ -126,7 +144,10 @@ const vistaTarea = (t: Tarea) => ({
   titulo: t.title,
   estado: t.status,
   ...(t.due_date ? { vence: t.due_date, fecha_puesta_por: t.due_set_by } : {}),
-  ...(t.plan_fecha ? { hacer: t.plan_fecha + (t.plan_hora ? ` ${horaCorta(t.plan_hora)}` : "") } : {}),
+  ...(t.plan_fecha
+    ? { hacer: t.plan_fecha + (t.plan_hora ? ` ${horaCorta(t.plan_hora)}` : "") + (t.plan_hasta ? `/${t.plan_hasta}` : "") }
+    : {}),
+  ...(t.es_evento ? { evento: true } : {}),
   prioridad: t.priority,
   ...(t.blocked_reason ? { motivo_bloqueo: t.blocked_reason } : {}),
   ...(t.effort_minutes ? { esfuerzo_minutos: t.effort_minutes } : {}),
@@ -145,6 +166,8 @@ async function leerFuenteInforme(sb: SupabaseClient): Promise<FuenteInforme> {
     const { data, error } = await sb
       .from("tasks")
       .select("id,project_id,parent_id,title,status,priority,due_date,completed_at,created_at,archived_at")
+      // Los eventos (viajes, congresos) se cierran solos: no son trabajo hecho ni atrasado.
+      .eq("es_evento", false)
       .order("created_at")
       .order("id")
       .range(pagina * PAGINA, pagina * PAGINA + PAGINA - 1);
@@ -241,13 +264,14 @@ export const HERRAMIENTAS = {
   }),
 
   crear_tarea: definir({
-    descripcion: "Crea una tarea en un proyecto, o una subtarea si pasás tarea_padre_id.",
+    descripcion: "Crea una tarea, o una subtarea si pasás tarea_padre_id.",
     esquema: z.object({
       proyecto_id: id("proyecto"),
       titulo: texto(300),
       descripcion: texto(2000).optional(),
       fecha_limite: fecha.optional(),
       hacer: cuando.optional(),
+      evento: evento.optional(),
       prioridad: prioridad.optional(),
       esfuerzo_minutos: z.number().int().min(1).max(100000).optional(),
       tarea_padre_id: id("la tarea madre").optional(),
@@ -257,6 +281,7 @@ export const HERRAMIENTAS = {
       const madre = a.tarea_padre_id ? tareaDe(ctx, a.tarea_padre_id) : null;
       if (madre?.parent_id) fallar("Las subtareas no pueden tener subtareas.");
       const plan = a.hacer ? leerCuando(a.hacer) : null;
+      if (a.evento && !plan) fallar("Un evento necesita sus días: mandá «hacer».");
       const fila = {
         project_id: madre?.project_id ?? p.id,
         parent_id: madre?.id ?? null,
@@ -268,6 +293,8 @@ export const HERRAMIENTAS = {
         effort_minutes: a.esfuerzo_minutos ?? null,
         plan_fecha: plan?.fecha ?? null,
         plan_hora: plan?.hora ?? null,
+        plan_hasta: plan?.hasta ?? null,
+        es_evento: Boolean(a.evento && plan),
         sort_order: Date.now() / 1000,
       };
       const t = await escribir<Tarea>(ctx.sb.from("tasks").insert(fila).select().single());
@@ -279,7 +306,7 @@ export const HERRAMIENTAS = {
         summary:
           (madre ? `Nueva subtarea de «${madre.title}»: «${t.title}»` : `Nueva tarea en ${p.name}: «${t.title}»`) +
           (t.due_date ? ` (para ${etiquetaFecha(t.due_date, ctx.hoy).toLowerCase()})` : "") +
-          (plan ? `, la hacés ${decirCuando(plan.fecha, plan.hora, ctx.hoy)}` : ""),
+          (plan ? `, ${fila.es_evento ? "evento" : "la hacés"} ${decirCuando(plan, ctx.hoy)}` : ""),
         new_values: fila,
       });
       return { ok: true, id: corto(t.id) };
@@ -293,6 +320,7 @@ export const HERRAMIENTAS = {
       estado: z.enum(["pendiente", "en_curso", "bloqueada", "hecha"]).optional(),
       fecha_limite: fechaOpcional.optional(),
       hacer: z.union([cuando, z.literal("ninguna")]).optional(),
+      evento: evento.optional(),
       prioridad: prioridad.optional(),
       motivo_bloqueo: texto(300).optional().describe("Qué la traba (si está bloqueada)"),
       titulo: texto(300).optional(),
@@ -322,11 +350,25 @@ export const HERRAMIENTAS = {
       if (a.hacer !== undefined) {
         const plan = a.hacer === "ninguna" ? null : leerCuando(a.hacer);
         const hora = plan?.hora ?? null;
-        if ((plan?.fecha ?? null) !== t.plan_fecha || hora !== (t.plan_hora ? horaCorta(t.plan_hora) : null)) {
+        const hasta = plan?.hasta ?? null;
+        if (
+          (plan?.fecha ?? null) !== t.plan_fecha ||
+          hora !== (t.plan_hora ? horaCorta(t.plan_hora) : null) ||
+          hasta !== t.plan_hasta
+        ) {
           cambios.plan_fecha = plan?.fecha ?? null;
           cambios.plan_hora = hora;
-          partes.push(plan ? `la hacés ${decirCuando(plan.fecha, hora, ctx.hoy)}` : "sin día para hacerla");
+          cambios.plan_hasta = hasta;
+          // Sin días no puede ser un evento.
+          if (!plan && t.es_evento) cambios.es_evento = false;
+          partes.push(plan ? `la hacés ${decirCuando(plan, ctx.hoy)}` : "sin día para hacerla");
         }
+      }
+      if (a.evento !== undefined && a.evento !== t.es_evento) {
+        const conDia = cambios.plan_fecha !== undefined ? cambios.plan_fecha : t.plan_fecha;
+        if (a.evento && !conDia) fallar("Un evento necesita sus días: mandá también «hacer».");
+        cambios.es_evento = a.evento;
+        partes.push(a.evento ? "es un evento (se cierra solo al terminar)" : "ya no es un evento");
       }
       if (a.prioridad && a.prioridad !== t.priority) {
         cambios.priority = a.prioridad;
@@ -421,7 +463,7 @@ export const HERRAMIENTAS = {
   }),
 
   actualizar_proyecto: definir({
-    descripcion: "Cambia un proyecto: nombre, objetivo, estado, prioridad, fecha límite o área. Mandá solo lo que cambia.",
+    descripcion: "Cambia un proyecto. Mandá solo lo que cambia.",
     esquema: z.object({
       proyecto_id: id("proyecto"),
       nombre: texto(120).optional(),
@@ -554,7 +596,7 @@ export const HERRAMIENTAS = {
   }),
 
   armar_informe: definir({
-    descripcion: "Arma un informe de tareas (números, gráficos, listas) y lo guarda en Informes. Los números los calcula la app.",
+    descripcion: "Arma un informe de tareas (números, gráficos, listas) y lo guarda en Informes.",
     esquema: z.object({
       titulo: texto(120),
       desde: fecha.describe("AAAA-MM-DD"),
@@ -629,7 +671,7 @@ export const HERRAMIENTAS = {
   }),
 
   reprogramar_llamada: definir({
-    descripcion: "Mueve una llamada programada a otro día y hora (hora local del usuario).",
+    descripcion: "Mueve una llamada programada a otro día y hora local.",
     esquema: z.object({
       llamada_id: id("llamada"),
       fecha: fecha,
@@ -657,7 +699,7 @@ export const HERRAMIENTAS = {
   }),
 
   actualizar_rutina: definir({
-    descripcion: "Cambia una rutina de llamadas: días (0 domingo … 6 sábado), hora local o si está activa.",
+    descripcion: "Cambia una rutina de llamadas (días: 0 domingo … 6 sábado; hora local).",
     esquema: z.object({
       rutina_id: id("rutina"),
       dias: z.array(z.number().int().min(0).max(6)).min(1).max(7).optional(),

@@ -1,4 +1,5 @@
 import { etiquetaFecha, fechaEnZona, fechaLarga, horaCorta } from "@/lib/datos/fechas";
+import { eventoTerminado } from "@/lib/datos/dia";
 import { porHoraDelDia, porPrioridad } from "@/lib/datos/orden-tareas";
 import type { Tarea } from "@/lib/datos/tipos";
 import { partesEnZona } from "@/lib/programacion/horarios";
@@ -12,7 +13,8 @@ import { partesEnZona } from "@/lib/programacion/horarios";
 
 export type TareaParaResumen = Pick<
   Tarea,
-  "title" | "status" | "priority" | "due_date" | "plan_fecha" | "plan_hora" | "sort_order" | "completed_at"
+  | "title" | "status" | "priority" | "due_date" | "plan_fecha" | "plan_hora" | "plan_hasta" | "es_evento" | "sort_order"
+  | "completed_at"
 > & { proyecto: string | null };
 
 export type ResumenWidget = {
@@ -47,7 +49,8 @@ export function armarResumen({
   const local = partesEnZona(ahora, zona);
   const hoy = local.fecha;
 
-  const abiertas = tareas.filter((t) => t.status !== "hecha").sort(porPrioridad);
+  // Como en Hoy: un evento que ya terminó no queda pendiente.
+  const abiertas = tareas.filter((t) => t.status !== "hecha" && !eventoTerminado(t, hoy)).sort(porPrioridad);
   const vencidas = abiertas
     .filter((t) => t.due_date !== null && t.due_date < hoy)
     .sort((a, b) => (a.due_date as string).localeCompare(b.due_date as string));
