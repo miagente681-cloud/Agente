@@ -48,7 +48,9 @@ const enviarJson = (ruta: string, cuerpo: unknown) =>
   fetch(ruta, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(cuerpo), keepalive: true });
 
 /** Avisa al servidor qué pasó con la conexión de voz en vivo, para poder diagnosticar. */
-const informar = (evento: string, detalle?: string) => void enviarJson("/api/voice/vivo/aviso", { evento, detalle }).catch(() => null);
+// El servidor acepta hasta 300 caracteres de detalle: lo que sobre se corta acá, para no perder el aviso.
+const informar = (evento: string, detalle?: string) =>
+  void enviarJson("/api/voice/vivo/aviso", { evento, detalle: detalle?.slice(0, 300) }).catch(() => null);
 
 /**
  * Gancho solo para las pruebas en navegador: un proveedor de voz de mentira.
@@ -77,6 +79,28 @@ const ESPERA_GUARDADO_MS = 4000;
 /** Cuánto tiene que estar frenado el sonido, con el Agente hablando, para pedirle un toque a la persona. */
 const SONIDO_FRENADO_MS = 1500;
 const SIN_PERMISO = "No tengo permiso para usar el micrófono. Podés escribir abajo y te respondo hablando.";
+
+/** Por qué no se pudo abrir el micrófono, dicho para la persona (según el error del navegador). */
+function sinMicrofono(error: string | null): string {
+  if (error === "NotFoundError" || error === "OverconstrainedError") {
+    return "No encuentro un micrófono en este dispositivo. Podés escribir abajo y te respondo hablando.";
+  }
+  if (error === "NotReadableError" || error === "AbortError") {
+    return "Otro programa está usando el micrófono. Cerralo y volvé a entrar, o escribí abajo y te respondo hablando.";
+  }
+  return "No tengo permiso para usar el micrófono: habilitalo para esta página en el navegador (en el iPhone, Ajustes → Apps → Safari → Micrófono). Mientras, podés escribir abajo y te respondo hablando.";
+}
+
+/** Navegador y dispositivo, para el diagnóstico (sin nada que identifique a la persona). */
+function navegador(): string {
+  const instalada = window.matchMedia?.("(display-mode: standalone)").matches || Boolean((navigator as { standalone?: boolean }).standalone);
+  return `${instalada ? "app" : "web"} ${navigator.userAgent.slice(0, 160)}`;
+}
+
+/** Si el micrófono no entrega sonido durante este tiempo, se vuelve a pedir. */
+const SORDO_PARA_REABRIR_MS = 3000;
+/** Cuánto después de conectar se manda el diagnóstico de la llamada. */
+const DIAGNOSTICO_MS = 8000;
 const vozDePrueba = () => (window as unknown as { __vozDePrueba?: VozDePrueba }).__vozDePrueba ?? null;
 
 export function Llamada({ id }: { id: string }) {
@@ -98,6 +122,9 @@ export function Llamada({ id }: { id: string }) {
   const frenadoDesde = useRef<number | null>(null);
   const reaperturas = useRef({ veces: 0, ultima: 0 });
   const avisoSinAudio = useRef(false);
+  // Desde cuándo el micrófono no entrega sonido (para volver a pedirlo) y el último error al pedirlo.
+  const sordoDesde = useRef<number | null>(null);
+  const errorMicrofono = useRef<string | null>(null);
   const [sensibilidad, setSensibilidad] = useState<Sensibilidad>("normal");
 
   useEffect(() => {
@@ -186,13 +213,17 @@ export function Llamada({ id }: { id: string }) {
    */
   async function pedirMicrofono(): Promise<MediaStream | null> {
     try {
+      if (!navigator.mediaDevices?.getUserMedia) throw new DOMException("Sin getUserMedia", "NotSupportedError");
       const mic = await navigator.mediaDevices.getUserMedia({
         audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
       });
       limpiezas.current.push(() => mic.getTracks().forEach((t) => t.stop()));
       microfono.current = mic;
+      errorMicrofono.current = null;
       return mic;
-    } catch {
+    } catch (e) {
+      // El nombre del error dice por qué: sin permiso, sin micrófono, ocupado por otro programa…
+      errorMicrofono.current = e instanceof DOMException || e instanceof Error ? e.name : "error";
       return null;
     }
   }
@@ -243,7 +274,23 @@ export function Llamada({ id }: { id: string }) {
       }
       if (c.estado.sordo && !avisoSinAudio.current) {
         avisoSinAudio.current = true;
-        informar("sin_audio", `captura ${captura.current?.via ?? "ninguna"}`);
+        informar("sin_audio", `captura ${captura.current?.via ?? "ninguna"} ${captura.current?.estado() ?? ""}`.trim());
+      }
+      // El micrófono está abierto pero no entrega sonido hace rato: se reanuda el audio y se vuelve a pedir.
+      if (!c.estado.sordo) sordoDesde.current = null;
+      else if (sordoDesde.current === null) sordoDesde.current = Date.now();
+      const sordoHaceRato = sordoDesde.current !== null && Date.now() - sordoDesde.current > SORDO_PARA_REABRIR_MS;
+      if (captura.current && sordoHaceRato && puedeReabrir && !captura.current.terminado()) {
+        reaperturas.current = { veces: r.veces + 1, ultima: Date.now() };
+        sordoDesde.current = null;
+        informar("sin_audio", `reabro el micrófono (${captura.current.estado()})`);
+        captura.current.cerrar();
+        captura.current = null;
+        microfono.current?.getTracks().forEach((t) => t.stop());
+        void pedirMicrofono().then((mic) => {
+          if (mic && control.current === c) void transmitirMicrofono(c, mic);
+        });
+        return;
       }
       if (captura.current?.terminado() && puedeReabrir) {
         reaperturas.current = { veces: r.veces + 1, ultima: Date.now() };
@@ -377,8 +424,19 @@ export function Llamada({ id }: { id: string }) {
       return soltar(resultado === "sin_configurar" ? null : "No pude abrir la llamada en vivo: sigo por turnos (para interrumpirme, hablá fuerte o tocá «Interrumpir»).");
     }
     const abierta = mic ? await transmitirMicrofono(c, mic) : null;
-    informar("conectada", abierta ? `micrófono por ${abierta.via} a ${abierta.tasa} Hz` : "sin micrófono");
-    if (quiereMicrofono && !abierta) c.avisar(SIN_PERMISO);
+    informar(
+      "conectada",
+      abierta
+        ? `micrófono por ${abierta.via} a ${abierta.tasa} Hz`
+        : `sin micrófono (${mic ? "no se pudo capturar" : (errorMicrofono.current ?? "no se pidió")})`,
+    );
+    if (quiereMicrofono && !abierta) c.avisar(mic ? SIN_PERMISO : sinMicrofono(errorMicrofono.current));
+    // Unos segundos después: cuánto sonido llegó del micrófono, cuánto se mandó y si el servicio lo entendió.
+    const diagnostico = setTimeout(() => {
+      if (control.current !== c) return;
+      informar("diagnostico", `${captura.current?.estado() ?? "sin captura"} ${c.diagnostico()} ${navegador()}`);
+    }, DIAGNOSTICO_MS);
+    limpiezas.current.push(() => clearTimeout(diagnostico));
     return null;
   }
 
@@ -399,7 +457,10 @@ export function Llamada({ id }: { id: string }) {
       hayMicrofono = Boolean(mic);
       nivel = mic ? medirMicrofono(mic) : undefined;
       ({ voz, aviso } = await armarVoz(mic));
-      if (quiereMicrofono && !mic) aviso = SIN_PERMISO;
+      if (quiereMicrofono && !mic) {
+        aviso = sinMicrofono(errorMicrofono.current);
+        informar("respaldo", `por turnos sin micrófono (${errorMicrofono.current ?? "no se pidió"}) ${navegador()}`);
+      }
     }
     setConMicrofono(hayMicrofono);
 

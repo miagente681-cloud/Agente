@@ -121,6 +121,8 @@ export class LlamadaEnVivo implements Control {
   private ultimoAudio = 0;
   private sinMedir = 0;
 
+  private cuenta = { mandados: 0, oido: 0, respuestas: 0 };
+
   constructor(private p: OpcionesVivo) {
     this.estado = {
       fase: "conectando", lineas: [], parcial: "", silenciado: Boolean(p.silenciado), sordo: false, ecoFuerte: false, motor: "vivo", aviso: null,
@@ -139,7 +141,10 @@ export class LlamadaEnVivo implements Control {
   recibirAudio(pcm: Int16Array): void {
     if (this.estado.silenciado || this.estado.fase === "cerrada") return;
     const mensaje = mensajeDeAudio(aBase64(bytesDe(pcm)));
-    if (this.lista) return this.enchufe?.enviar(mensaje);
+    if (this.lista) {
+      this.cuenta.mandados++;
+      return this.enchufe?.enviar(mensaje);
+    }
     // Renovando la conexión (dura un instante): se guarda lo último para mandarlo al volver.
     if (!this.reconectando) return;
     this.audioEnEspera.push(mensaje);
@@ -343,7 +348,14 @@ export class LlamadaEnVivo implements Control {
 
   // --- Lo que llega del servicio ---------------------------------------------------
 
+  /** Para el diagnóstico: cuánto audio se mandó, cuántas veces el servicio entendió algo y cuántas respondió. */
+  diagnostico(): string {
+    return `mandados=${this.cuenta.mandados} oido=${this.cuenta.oido} respuestas=${this.cuenta.respuestas}`;
+  }
+
   private recibir(e: EventoVivo): void {
+    if (e.tipo === "dijiste") this.cuenta.oido++;
+    else if (e.tipo === "audio") this.cuenta.respuestas++;
     if (e.tipo === "dijiste") {
       // La persona habló: lo que venga después ya responde a esto, no es resto del turno cortado.
       this.descartando = false;

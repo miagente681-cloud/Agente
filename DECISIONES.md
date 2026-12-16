@@ -418,6 +418,17 @@ La persona pidió poder marcar varios días con una misma tarea (por ejemplo, un
 | Agente | `hacer` acepta «AAAA-MM-DD/AAAA-MM-DD» (con hora opcional en el primero) y hay un parámetro `evento`. Para seguir bajo el cupo de las definiciones se acortaron las descripciones de `crear_tarea`, `actualizar_proyecto`, `reprogramar_llamada`, `actualizar_rutina` y `armar_informe` (esta última repetía una regla que ya está en las instrucciones). |
 | Widget | Las tareas de varios días están en «hoy» mientras duran; un evento terminado no aparece. |
 
+## El chat de voz no oye (reportado el 10 y el 16/12/2026)
+
+La persona avisó que el Agente no la oye en el chat de voz, ni en el teléfono ni en la computadora. Los registros del 16/12 mostraron seis intentos: en todos la conexión con el servicio de voz anduvo; en tres el navegador no dio el micrófono, y en los otros tres lo dio pero en el primer segundo no llegó sonido. Eso no alcanzaba para saber la causa.
+
+| Tema | Decisión |
+|---|---|
+| Más diagnóstico | A los 8 s de conectar, la pantalla manda un resumen a los registros: cuántos trozos de sonido llegaron del micrófono y su volumen máximo, el estado del audio y del micrófono (vivo, mudo, apagado), cuánto audio se mandó, cuántas veces el servicio entendió algo y respondió, y el navegador. Si no da el micrófono, va el nombre del error. Nada de lo conversado. |
+| Reintento | Si el micrófono está abierto pero no entrega sonido durante 3 s, se lo vuelve a pedir (como ya se hacía cuando el sistema lo cortaba). |
+| Avisos | Si no se puede abrir el micrófono, la pantalla dice por qué según el error: sin permiso (y dónde habilitarlo en el iPhone), sin micrófono, u ocupado por otro programa. |
+| Recorrida | Un paso de Aspecto leía la opción marcada antes de que la tarjeta cargara su estado y fallaba en una máquina más rápida: ahora espera a que quede marcada. |
+
 ## Despliegue
 
 - **Proyecto de Vercel `miagente`** (equipo MiAgente), enlazado a `miagente681-cloud/Agente`. El repo estaba vacío: el código de la fase 1 se trajo desde `Emontone21/MiAg` con su historial.

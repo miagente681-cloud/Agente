@@ -4,7 +4,7 @@ import { frenarSiHaceFalta } from "@/lib/seguridad/frecuencia";
 import { usuarioActual } from "@/lib/supabase/server";
 
 const Cuerpo = z.object({
-  evento: z.enum(["conectada", "cierre", "caida", "sin_sesion", "sin_ajustes", "sin_audio", "respaldo"]),
+  evento: z.enum(["conectada", "cierre", "caida", "sin_sesion", "sin_ajustes", "sin_audio", "respaldo", "diagnostico"]),
   detalle: z.string().max(300).optional(),
 });
 

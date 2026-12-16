@@ -1202,9 +1202,10 @@ async function main() {
     const htmlDelServidor = async () => (await (await pagina.request.get(BASE + "/hoy")).text()).match(/<html[^>]*>/)[0];
     afirmar(/data-tema="claro"/.test(await htmlDelServidor()), "el tema elegido queda guardado: el servidor ya arma la página en claro (sin parpadeo al abrir)");
     await pagina.goto(BASE + "/configuracion");
-    await pagina.getByRole("radio", { name: "Claro" }).waitFor();
-    afirmar(await pagina.getByRole("radio", { name: "Claro" }).getAttribute("aria-checked") === "true" && await pagina.getByRole("radio", { name: "Sin color" }).getAttribute("aria-checked") === "true",
-      "Configuración → Aspecto muestra el tema y el color elegidos");
+    // La opción marcada sale del documento al montarse la tarjeta: se espera a que quede marcada.
+    await pagina.getByRole("radio", { name: "Claro", checked: true }).waitFor({ timeout: 5000 });
+    await pagina.getByRole("radio", { name: "Sin color", checked: true }).waitFor({ timeout: 5000 });
+    ok("Configuración → Aspecto muestra el tema y el color elegidos");
     await pagina.getByRole("radio", { name: "Azul" }).click();
     await cuandoSeVea((v) => v.acento === "#3d6bff" && v.seccionActiva === "rgb(61, 107, 255)", "el color elegido se aplica");
     ok("elijo el color principal y se aplica en toda la app sin recargar");

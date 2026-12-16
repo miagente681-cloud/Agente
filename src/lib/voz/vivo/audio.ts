@@ -16,6 +16,8 @@ export type Captura = {
   tasa: number;
   /** El micrófono se cortó del todo: hay que pedirlo de nuevo. */
   terminado: () => boolean;
+  /** Para el diagnóstico: trozos recibidos, volumen máximo y estado del audio y del micrófono. */
+  estado: () => string;
   cerrar: () => void;
 };
 
@@ -40,6 +42,8 @@ export async function abrirCaptura(
   let ultimoNivel = 0;
   let ultimaVez = 0;
   let abierta = true;
+  let trozos = 0;
+  let maximo = 0;
 
   const recibir = (muestras: Float32Array) => {
     if (!abierta) return;
@@ -47,6 +51,8 @@ export async function abrirCaptura(
     if (!pcm.length) return;
     ultimoNivel = volumenDe(pcm);
     ultimaVez = Date.now();
+    trozos++;
+    if (ultimoNivel > maximo) maximo = ultimoNivel;
     alTrozo(pcm);
   };
 
@@ -84,6 +90,9 @@ export async function abrirCaptura(
       return Date.now() - ultimaVez > SIN_AUDIO_MS ? null : ultimoNivel;
     },
     terminado: () => !pista || pista.readyState === "ended",
+    estado: () =>
+      `trozos=${trozos} max=${maximo.toFixed(3)} audio=${contexto.state} mic=${pista ? pista.readyState : "ninguno"}` +
+      `${pista?.muted ? "/muda" : ""}${pista && !pista.enabled ? "/apagada" : ""}`,
     cerrar() {
       abierta = false;
       for (const n of [fuente, nodo, mudo]) {
