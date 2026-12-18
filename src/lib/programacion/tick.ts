@@ -1,7 +1,8 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { filaSiguiente, type TareaRepetible } from "@/lib/datos/repetir";
 import { destinoPushValido } from "@/lib/push/destinos";
 import {
-  ajustesDe, cuandoLegible, decidir, eventosPorCerrar, recordatoriosPendientes, tareasPorAvisar,
+  ajustesDe, cuandoLegible, decidir, eventosPorCerrar, partesEnZona, recordatoriosPendientes, tareasPorAvisar,
   type EventoAbiertoP, type RecordatorioP, type RutinaP, type SesionP, type TareaConHoraP, type Ventana,
 } from "./horarios";
 
@@ -195,14 +196,14 @@ export async function correrTick(p: {
   // Eventos que terminaron: se cierran solos (la persona no los tilda).
   const { data: abiertos } = await admin
     .from("tasks")
-    .select("id,user_id,plan_fecha,plan_hasta")
+    .select("id,user_id,project_id,parent_id,title,description,priority,effort_minutes,due_date,due_set_by,plan_fecha,plan_hora,plan_hasta,es_evento,repetir")
     .eq("es_evento", true)
     .is("archived_at", null)
     .neq("status", "hecha")
     // Ninguno que empiece después de mañana (en UTC) pudo haber terminado.
     .lte("plan_fecha", new Date(ahora.getTime() + 36 * 3_600_000).toISOString().slice(0, 10))
     .limit(2000);
-  const eventos = (abiertos ?? []) as (EventoAbiertoP & { user_id: string })[];
+  const eventos = (abiertos ?? []) as (EventoAbiertoP & TareaRepetible & { user_id: string })[];
   if (eventos.length) {
     const duenos = [...new Set(eventos.map((e) => e.user_id))];
     const { data: perfilesEventos } = await admin.from("profiles").select("user_id,timezone").in("user_id", duenos);
@@ -216,7 +217,14 @@ export async function correrTick(p: {
           .eq("user_id", perfil.user_id)
           .neq("status", "hecha")
           .select("id");
-        if (cerrado?.length) resumen.eventos++;
+        if (!cerrado?.length) continue;
+        resumen.eventos++;
+        // Un evento que se repite (un viaje de todos los años): aparece el siguiente.
+        const ultimo = evento.plan_hasta ?? evento.plan_fecha;
+        const siguiente = filaSiguiente(evento, partesEnZona(ahora, perfil.timezone).fecha, ultimo);
+        if (siguiente) {
+          await admin.from("tasks").insert({ ...siguiente, user_id: perfil.user_id, sort_order: ahora.getTime() / 1000 });
+        }
       }
     }
   }

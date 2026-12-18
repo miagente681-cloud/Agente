@@ -21,7 +21,7 @@ import { CSS } from "@dnd-kit/utilities";
 import { useState } from "react";
 import { EstadoDatos, Filtro } from "@/components/filtro";
 import { AltaRapida } from "@/components/tareas/alta-rapida";
-import { CuentaSubtareas, FechaLimite, MarcaPlan, MarcaPrioridad } from "@/components/tareas/fila-tarea";
+import { CuentaSubtareas, FechaLimite, MarcaPlan, MarcaPrioridad, MarcaRepetir } from "@/components/tareas/fila-tarea";
 import { EncabezadoPagina } from "@/components/ui/varios";
 import { useDatos, useTareasVisibles } from "@/lib/datos/almacen";
 import { dondeCae } from "@/lib/datos/arrastre";
@@ -62,6 +62,7 @@ function Tarjeta({ tarea, flotando = false }: { tarea: Tarea; flotando?: boolean
         </span>
         <CuentaSubtareas id={tarea.id} />
         <MarcaPrioridad prioridad={tarea.priority} />
+        <MarcaRepetir tarea={tarea} />
         <MarcaPlan tarea={tarea} hoy={hoy} />
         <FechaLimite tarea={tarea} hoy={hoy} />
       </span>

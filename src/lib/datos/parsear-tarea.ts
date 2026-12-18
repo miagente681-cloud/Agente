@@ -8,6 +8,8 @@ export type TareaParseada = {
   plan_hora: string | null;
   /** Si dura varios días («Viaje del 10 al 12»): el primero y el último. */
   rango?: { desde: string; hasta: string };
+  /** Si se repite («todos los lunes», «cada 3 días»): la regla, como en `tasks.repetir`. */
+  repetir?: string;
 };
 
 const DIAS: Record<string, number> = {
@@ -23,7 +25,9 @@ const sinTildes = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, 
  * palabras del título como en "Preparar la reunión de mañana con Ana".
  * Entiende: hoy, mañana, día de la semana (el próximo), 14/11, 14/11/2027,
  * p1 a p4, la hora como 15:30, 15hs, 9h o «a las 15», y varios días como
- * «del 10 al 12», «del 10 al 12 de diciembre», «del vie al dom» o «14/12 al 16/12».
+ * «del 10 al 12», «del 10 al 12 de diciembre», «del vie al dom» o «14/12 al 16/12»,
+ * y que se repite: «todos los días», «cada 3 días», «todos los lunes y jueves»,
+ * «todos los meses el 2», «todos los años».
  */
 export function parsearTarea(texto: string, hoy: string): TareaParseada {
   const palabras = texto.trim().split(/\s+/).filter(Boolean);
@@ -31,6 +35,7 @@ export function parsearTarea(texto: string, hoy: string): TareaParseada {
   let priority: number | null = null;
   let plan_hora: string | null = null;
   let rango: TareaParseada["rango"];
+  let repetir: string | undefined;
 
   while (palabras.length > 1) {
     const ultima = sinTildes(palabras[palabras.length - 1]);
@@ -38,6 +43,13 @@ export function parsearTarea(texto: string, hoy: string): TareaParseada {
     if (prioridad && priority === null) {
       priority = Number(prioridad[1]);
       palabras.pop();
+      continue;
+    }
+    // Antes que la fecha suelta: «todos los lunes» termina en un día que también es fecha.
+    const repite = repetir === undefined ? leerRepeticion(palabras.map(sinTildes), hoy) : null;
+    if (repite && palabras.length > repite.palabras) {
+      repetir = repite.regla;
+      palabras.splice(palabras.length - repite.palabras, repite.palabras);
       continue;
     }
     // Antes que la fecha suelta: «del vie al dom» termina en un día que también es fecha.
@@ -61,7 +73,44 @@ export function parsearTarea(texto: string, hoy: string): TareaParseada {
     }
     break;
   }
-  return { titulo: palabras.join(" "), due_date, priority, plan_hora, ...(rango ? { rango } : {}) };
+  return { titulo: palabras.join(" "), due_date, priority, plan_hora, ...(rango ? { rango } : {}), ...(repetir ? { repetir } : {}) };
+}
+
+const DIAS_REPETIR: Record<string, number> = {
+  domingos: 0, domingo: 0, dom: 0, lunes: 1, lun: 1, martes: 2, mar: 2, miercoles: 3, mie: 3,
+  jueves: 4, jue: 4, viernes: 5, vie: 5, sabados: 6, sabado: 6, sab: 6,
+};
+
+/** Que se repite, al final de las palabras (ya sin tildes), y cuántas palabras ocupa. */
+function leerRepeticion(palabras: string[], hoy: string): { regla: string; palabras: number } | null {
+  const n = palabras.length;
+  // La i-ésima desde el final, sin la coma de «lun, mié y vie».
+  const p = (i: number) => (palabras[n - i] ?? "").replace(/[,.;]$/, "");
+  const todosLos = (i: number) => p(i) === "los" && p(i + 1) === "todos";
+  if (p(1) === "dias" || p(1) === "dia") {
+    if (p(2) === "cada") return { regla: "cada:1", palabras: 2 };
+    if (/^\d{1,3}$/.test(p(2)) && p(3) === "cada") {
+      const dias = Number(p(2));
+      return dias >= 1 && dias <= 365 ? { regla: `cada:${dias}`, palabras: 3 } : null;
+    }
+    if (todosLos(2)) return { regla: "cada:1", palabras: 3 };
+  }
+  if (p(1) === "meses" && todosLos(2)) return { regla: `mensual:${Number(hoy.slice(8))}`, palabras: 3 };
+  if (/^\d{1,2}$/.test(p(1)) && p(2) === "el" && p(3) === "meses" && todosLos(4)) {
+    const dia = Number(p(1));
+    return dia >= 1 && dia <= 31 ? { regla: `mensual:${dia}`, palabras: 5 } : null;
+  }
+  if (p(1) === "anos" && todosLos(2)) return { regla: `anual:${hoy.slice(5)}`, palabras: 3 };
+  // «todos los lunes», «todos los lunes y jueves», «todos los lun, mié y vie».
+  const dias = new Set<number>();
+  let i = 1;
+  while (i <= n) {
+    if (Object.hasOwn(DIAS_REPETIR, p(i))) dias.add(DIAS_REPETIR[p(i)]);
+    else if (!(p(i) === "y" && dias.size)) break;
+    i++;
+  }
+  if (dias.size && todosLos(i)) return { regla: `semanal:${[...dias].sort((a, b) => a - b).join(",")}`, palabras: i + 1 };
+  return null;
 }
 
 const MESES_NOMBRES: Record<string, number> = {

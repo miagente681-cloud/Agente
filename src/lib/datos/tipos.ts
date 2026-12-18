@@ -45,6 +45,10 @@ export type Tarea = {
   plan_hasta: string | null;
   /** Un evento (viaje, congreso) no se tilda: se cierra solo cuando termina su último día. */
   es_evento: boolean;
+  /** Regla de repetición («cada:3», «semanal:1,3,5», «mensual:2», «anual:12-25»), ver lib/datos/repetir.ts. */
+  repetir: string | null;
+  /** La tarea de la que esta es la siguiente repetición. */
+  repite_desde: string | null;
   sort_order: number;
   completed_at: string | null;
   status_changed_at: string;

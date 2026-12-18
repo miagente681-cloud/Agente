@@ -286,6 +286,35 @@ async function main() {
     afirmar((await pagina.getByText("Viaje a Rocha", { exact: true }).count()) >= 3, "en el Calendario aparece en cada uno de sus días");
     await captura("04b-varios-dias");
 
+    console.log("Tareas que se repiten");
+    await pagina.goto(BASE + "/hoy");
+    const altaRepetida = pagina.getByLabel("Nueva tarea", { exact: true });
+    await altaRepetida.fill("Revisar la kombucha cada 3 días");
+    await pagina.getByText("Cada 3 días, la primera hoy").waitFor();
+    await altaRepetida.press("Enter");
+    const filaKombucha = pagina.getByRole("listitem").filter({ hasText: "Revisar la kombucha" });
+    await filaKombucha.getByText("Se repite: cada 3 días").waitFor({ state: "attached" });
+    const kombucha = (await estado()).tasks.find((t) => t.title === "Revisar la kombucha");
+    afirmar(kombucha?.repetir === "cada:3" && kombucha.due_date === fechaMvd(0), "el alta en una línea lee «cada 3 días» y la primera vence hoy");
+    await filaKombucha.getByRole("button", { name: /Revisar la kombucha/ }).click();
+    afirmar((await pagina.locator("#tarea-repetir").inputValue()) === "cada" && (await pagina.locator("#tarea-repetir-dias").inputValue()) === "3",
+      "el detalle muestra cómo se repite");
+    await pagina.getByRole("button", { name: "Cerrar" }).click();
+    await pagina.getByRole("checkbox", { name: /Marcar «Revisar la kombucha» como hecha/ }).click();
+    let siguienteKombucha = null;
+    for (let i = 0; i < 50 && !siguienteKombucha; i++) {
+      siguienteKombucha = (await estado()).tasks.find((t) => t.repite_desde === kombucha.id) ?? null;
+      if (!siguienteKombucha) await new Promise((r) => setTimeout(r, 100));
+    }
+    afirmar(siguienteKombucha?.due_date === fechaMvd(3) && siguienteKombucha.status === "pendiente" && siguienteKombucha.repetir === "cada:3",
+      "al tildarla aparece sola la siguiente, a los 3 días");
+    await pagina.getByText(/«Revisar la kombucha» se repite: la próxima es/).waitFor();
+    await pagina.goto(BASE + "/calendario");
+    await pagina.getByRole("heading", { name: "Calendario", level: 1 }).waitFor();
+    await pagina.locator('button[title^="Se repite"]').first().waitFor({ timeout: 5000 });
+    ok("en el Calendario se ven de anticipo las repeticiones que vienen");
+    await captura("04c-repetir");
+
     console.log("Tablero");
     await pagina.goto(BASE + "/tablero");
     const tarjeta = pagina.getByRole("button", { name: /Pedir presupuesto al plomero/ });

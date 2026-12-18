@@ -11,7 +11,7 @@ import {
   type DragEndEvent,
 } from "@dnd-kit/core";
 import Link from "next/link";
-import { ChevronLeft, ChevronRight, Flag, Phone } from "lucide-react";
+import { ChevronLeft, ChevronRight, Flag, Phone, Repeat } from "lucide-react";
 import { useEffect, useState } from "react";
 import { EstadoDatos, Filtro } from "@/components/filtro";
 import { AltaRapida } from "@/components/tareas/alta-rapida";
@@ -20,6 +20,7 @@ import { Boton } from "@/components/ui/boton";
 import { EncabezadoPagina } from "@/components/ui/varios";
 import { porHoraDelDia, porPrioridad, useDatos, useTareasVisibles } from "@/lib/datos/almacen";
 import { diasDeTarea, eventoTerminado } from "@/lib/datos/dia";
+import { anclaDe, describirRegla, leerRegla, proximasFechas } from "@/lib/datos/repetir";
 import { diferenciaDias, etiquetaFecha, fechaEnZona, fechaLarga, grillaMes, horaCorta, MESES, sumarDias } from "@/lib/datos/fechas";
 import type { Proyecto, Tarea } from "@/lib/datos/tipos";
 import { supabaseBrowser } from "@/lib/supabase/client";
@@ -74,9 +75,27 @@ function Ficha({ tarea, hoy, fecha }: { tarea: Tarea; hoy: string; fecha: string
   );
 }
 
+/** Una repetición que todavía no existe: se ve tenue y abre la tarea de la que sale. */
+function Anticipo({ tarea }: { tarea: Tarea }) {
+  const { abrirTarea } = useDatos();
+  const regla = leerRegla(tarea.repetir);
+  return (
+    <button
+      type="button"
+      onClick={() => abrirTarea(tarea.id)}
+      title={`Se repite${regla ? `: ${describirRegla(regla).toLowerCase()}` : ""}. Aparece cuando tildes la anterior.`}
+      className="flex items-center gap-1 truncate rounded border border-dashed border-borde-fuerte px-1.5 py-px text-left text-[11px] leading-4 text-texto-3"
+    >
+      <Repeat size={10} aria-hidden className="shrink-0" />
+      <span className="truncate">{tarea.title}</span>
+    </button>
+  );
+}
+
 function Dia({
   fecha,
   tareas,
+  anticipo,
   proyectos,
   llamadas,
   zona,
@@ -87,6 +106,8 @@ function Dia({
 }: {
   fecha: string;
   tareas: Tarea[];
+  /** Las que se van a repetir este día (todavía no existen). */
+  anticipo: Tarea[];
   proyectos: Proyecto[];
   llamadas: LlamadaCal[];
   zona: string;
@@ -109,7 +130,7 @@ function Dia({
         type="button"
         onClick={alElegir}
         aria-pressed={elegido}
-        aria-label={`${fechaLarga(fecha)}${tareas.length ? `, ${tareas.length} ${tareas.length === 1 ? "tarea" : "tareas"}` : ""}${proyectos.length ? `, vence ${proyectos.map((p) => p.name).join(", ")}` : ""}${llamadas.length ? `, ${llamadas.length === 1 ? "una llamada" : `${llamadas.length} llamadas`}` : ""}`}
+        aria-label={`${fechaLarga(fecha)}${tareas.length ? `, ${tareas.length} ${tareas.length === 1 ? "tarea" : "tareas"}` : ""}${anticipo.length ? `, ${anticipo.length === 1 ? "una se repite" : `${anticipo.length} se repiten`}` : ""}${proyectos.length ? `, vence ${proyectos.map((p) => p.name).join(", ")}` : ""}${llamadas.length ? `, ${llamadas.length === 1 ? "una llamada" : `${llamadas.length} llamadas`}` : ""}`}
         className="absolute inset-0 rounded-none"
       />
       <div className="pointer-events-none relative flex flex-col gap-0.5 p-1 md:p-1.5">
@@ -121,7 +142,7 @@ function Dia({
           {Number(fecha.slice(8))}
         </span>
         {/* Celular: puntos. Escritorio: títulos que se pueden arrastrar a otro día. */}
-        {tareas.length || proyectos.length || llamadas.length ? (
+        {tareas.length || anticipo.length || proyectos.length || llamadas.length ? (
           <span className="flex justify-center gap-0.5 md:hidden" aria-hidden>
             {llamadas.length ? <span className="h-1 w-1 rounded-full bg-ok" /> : null}
             {proyectos.length ? <span className="h-1 w-2 rounded-full bg-info" /> : null}
@@ -132,6 +153,10 @@ function Dia({
                   t.status === "hecha" ? "bg-borde-fuerte" : t.due_date && t.due_date < hoy ? "bg-peligro" : "bg-acento"
                 }`}
               />
+            ))}
+            {/* Las que se van a repetir: punto hueco. */}
+            {anticipo.slice(0, Math.max(0, 4 - tareas.length)).map((t) => (
+              <span key={`a-${t.id}`} className="h-1 w-1 rounded-full border border-texto-3" />
             ))}
           </span>
         ) : null}
@@ -161,6 +186,10 @@ function Dia({
           ))}
           {tareas.slice(0, MAXIMO_POR_DIA).map((t) => (
             <Ficha key={t.id} tarea={t} hoy={hoy} fecha={fecha} />
+          ))}
+          {/* El anticipo solo si queda lugar: es una ayuda para planificar, no una tarea. */}
+          {anticipo.slice(0, Math.max(0, MAXIMO_POR_DIA - tareas.length)).map((t) => (
+            <Anticipo key={`a-${t.id}`} tarea={t} />
           ))}
           {tareas.length > MAXIMO_POR_DIA ? (
             <span className="pointer-events-none px-1.5 text-[11px] text-texto-3">
@@ -209,6 +238,19 @@ export function Calendario() {
       if (ra || rb) return ra && rb ? ra.localeCompare(rb) : ra ? -1 : 1;
       return Number(a.status === "hecha") - Number(b.status === "hecha") || porHora(a, b) || porPrioridad(a, b);
     });
+  }
+
+  // Las repeticiones que vienen, para planificar: todavía no existen (aparecen al tildar la
+  // anterior). Si la tarea está atrasada, se cuentan desde hoy, como al tildarla.
+  const anticipoPorDia = new Map<string, Tarea[]>();
+  for (const t of visibles) {
+    const regla = leerRegla(t.repetir);
+    const ancla = anclaDe(t);
+    if (!regla || !ancla || t.status === "hecha" || t.parent_id || eventoTerminado(t, hoy)) continue;
+    const desde = ancla >= hoy ? ancla : regla.tipo === "cada" ? hoy : sumarDias(hoy, -1);
+    for (const d of proximasFechas(regla, desde, celdas[41])) {
+      if (d >= celdas[0] && d > ancla) anticipoPorDia.set(d, [...(anticipoPorDia.get(d) ?? []), t]);
+    }
   }
 
   // Fechas límite de los proyectos activos (respetando el filtro de proyecto).
@@ -328,6 +370,7 @@ export function Calendario() {
                     key={fecha}
                     fecha={fecha}
                     tareas={porDia.get(fecha) ?? []}
+                    anticipo={anticipoPorDia.get(fecha) ?? []}
                     proyectos={proyectosPorDia.get(fecha) ?? []}
                     llamadas={llamadasPorDia.get(fecha) ?? []}
                     zona={zona}
@@ -371,9 +414,17 @@ export function Calendario() {
                 Fecha límite del proyecto <span className="font-medium">{p.name}</span>
               </Link>
             ))}
+            {(anticipoPorDia.get(dia) ?? []).map((t) => (
+              <p key={`a-${t.id}`} className="flex items-center gap-2 rounded-lg border border-dashed border-borde-fuerte px-3.5 py-2.5 text-sm text-texto-3">
+                <Repeat size={14} aria-hidden className="shrink-0" />
+                <span className="min-w-0 flex-1 truncate">
+                  Se va a repetir <span className="font-medium text-texto-2">{t.title}</span>
+                </span>
+              </p>
+            ))}
             {delDia.length ? (
               <ListaTareas tareas={delDia} />
-            ) : !(proyectosPorDia.get(dia) ?? []).length && !(llamadasPorDia.get(dia) ?? []).length ? (
+            ) : !(proyectosPorDia.get(dia) ?? []).length && !(llamadasPorDia.get(dia) ?? []).length && !(anticipoPorDia.get(dia) ?? []).length ? (
               <p className="text-sm text-texto-3">Nada vence este día.</p>
             ) : null}
             <AltaRapida fechaFija={dia} marcador="Agregar una tarea para este día…" />

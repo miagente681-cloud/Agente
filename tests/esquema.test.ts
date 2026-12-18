@@ -384,6 +384,42 @@ describe("auditoría de seguridad: lo que un usuario común ya no puede hacer", 
     });
   });
 
+  it("una tarea se repite con una regla válida, y cada una tiene una sola siguiente de la misma persona", async () => {
+    const tareaDeBeto = await como(BETO, async () => {
+      const { rows: p } = await db.query<{ id: string }>("insert into public.projects (name) values ('De Beto') returning id");
+      const { rows } = await db.query<{ id: string }>("insert into public.tasks (title, project_id) values ('Ajena', $1) returning id", [p[0].id]);
+      return rows[0].id;
+    });
+    await como(ANA, async () => {
+      const { rows: proyectos } = await db.query<{ id: string }>("select id from public.projects limit 1");
+      const proyecto = proyectos[0].id;
+      const { rows } = await db.query<{ id: string }>(
+        "insert into public.tasks (title, project_id, due_date, repetir) values ('Alquiler auto', $1, '2026-12-02', 'mensual:2') returning id",
+        [proyecto],
+      );
+      const anterior = rows[0].id;
+      for (const buena of ["cada:3", "cada:365", "semanal:1,3,5", "mensual:31", "anual:02-29"]) {
+        await db.query("update public.tasks set repetir = $1 where id = $2", [buena, anterior]);
+      }
+      for (const mala of ["cada:0", "semanal:7", "mensual:32", "anual:13-01", "todos los lunes"]) {
+        await expect(db.query("update public.tasks set repetir = $1 where id = $2", [mala, anterior])).rejects.toThrow(/tasks_repetir_formato/);
+      }
+      // Una sola siguiente por tarea.
+      await db.query("insert into public.tasks (title, project_id, repite_desde) values ('Alquiler auto', $1, $2)", [proyecto, anterior]);
+      await expect(
+        db.query("insert into public.tasks (title, project_id, repite_desde) values ('Duplicada', $1, $2)", [proyecto, anterior]),
+      ).rejects.toThrow(/tasks_repite_desde_unico/);
+      // No puede colgarse de una tarea de otra persona.
+      await expect(
+        db.query("insert into public.tasks (title, project_id, repite_desde) values ('Colgada', $1, $2)", [proyecto, tareaDeBeto]),
+      ).rejects.toThrow(/tasks_repite_desde_mismo_dueno/);
+      // Las subtareas no se repiten solas.
+      await expect(
+        db.query("insert into public.tasks (title, project_id, parent_id, repetir) values ('Sub', $1, $2, 'cada:3')", [proyecto, anterior]),
+      ).rejects.toThrow(/tasks_repetir_sin_subtareas/);
+    });
+  });
+
   it("una tarea puede durar varios días, y un evento necesita su día", async () => {
     await como(ANA, async () => {
       const { rows: proyectos } = await db.query<{ id: string }>("select id from public.projects limit 1");

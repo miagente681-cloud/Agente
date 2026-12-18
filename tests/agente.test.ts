@@ -8,6 +8,7 @@ import { definiciones, ejecutarHerramienta, guardarMemoria, type Contexto } from
 import { correrTurno, resumirSiHaceFalta, type EventoTurno } from "@/lib/agente/runner";
 import { juntar, levantarSupabase, proveedorFalso, type ServidorSupabase } from "./apoyo/falsos";
 import { DatosInforme } from "@/lib/informes/tipos";
+import type { Tarea } from "@/lib/datos/tipos";
 
 let servidor: ServidorSupabase;
 let sb: SupabaseClient;
@@ -304,6 +305,31 @@ describe("herramientas", () => {
     // Sacarle los días le saca también el rango.
     await ejecutarHerramienta(ctx, "actualizar_tarea", { tarea_id: corto(ctx.azulejos.id), hacer: "ninguna" });
     expect(tabla("tasks").find((t) => t.id === ctx.azulejos.id)).toMatchObject({ plan_fecha: null, plan_hasta: null, es_evento: false });
+  });
+
+  it("una tarea que se repite: al marcarla hecha aparece la siguiente con sus subtareas, una sola vez", async () => {
+    const ctx = await contexto();
+    // 10/11/2026 es el «hoy» de estas pruebas.
+    await ejecutarHerramienta(ctx, "crear_tarea", { proyecto_id: corto(ctx.proyecto.id), titulo: "Alquiler auto", repetir: "mensual:12" });
+    const alquiler = tabla("tasks").find((t) => t.title === "Alquiler auto")!;
+    // Sin fecha, vence la primera vez que toca.
+    expect(alquiler).toMatchObject({ repetir: "mensual:12", due_date: "2026-11-12" });
+    expect(ctx.cambios.at(-1)?.summary).toBe("Nueva tarea en Reformar el baño: «Alquiler auto» (para jue 12), se repite: todos los meses el 12");
+    servidor.sembrar("tasks", { project_id: ctx.proyecto.id, parent_id: alquiler.id, title: "Pedir factura", status: "hecha" });
+    ctx.datos.tareas.push(...(tabla("tasks").filter((t) => t.parent_id === alquiler.id) as unknown as Tarea[]));
+
+    const r = await ejecutarHerramienta(ctx, "actualizar_tarea", { tarea_id: corto(alquiler.id), estado: "hecha" });
+    expect(r.resultado).toMatchObject({ ok: true, siguiente: "2026-12-12" });
+    const siguiente = tabla("tasks").find((t) => t.repite_desde === alquiler.id)!;
+    expect(siguiente).toMatchObject({ title: "Alquiler auto", due_date: "2026-12-12", repetir: "mensual:12", status: "pendiente" });
+    // Las subtareas se copian sin hacer.
+    expect(tabla("tasks").filter((t) => t.parent_id === siguiente.id)).toEqual([expect.objectContaining({ title: "Pedir factura", status: "pendiente" })]);
+    expect(ctx.cambios.at(-1)?.summary).toBe("Se repite «Alquiler auto»: la próxima es 12 dic");
+
+    // Dejar de repetirla, y una regla inválida no pasa.
+    await ejecutarHerramienta(ctx, "actualizar_tarea", { tarea_id: corto(siguiente.id), repetir: "no" });
+    expect(tabla("tasks").find((t) => t.id === siguiente.id)?.repetir).toBeNull();
+    expect((await ejecutarHerramienta(ctx, "actualizar_tarea", { tarea_id: corto(siguiente.id), repetir: "todos los lunes" })).clase).toBe("invalida");
   });
 
   it("arma un informe con números calculados por la app, lo guarda y se puede deshacer", async () => {

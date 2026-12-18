@@ -1,4 +1,5 @@
 import { diferenciaDias, etiquetaFecha, etiquetaPlan, etiquetaRango, fechaLarga } from "@/lib/datos/fechas";
+import { describirRegla, leerRegla } from "@/lib/datos/repetir";
 import type { Tarea } from "@/lib/datos/tipos";
 import { cuandoLegible, partesEnZona } from "@/lib/programacion/horarios";
 import { corto, type Instantanea, type Sesion } from "./datos";
@@ -73,6 +74,10 @@ function lineaTarea(t: Tarea, hoy: string, proyecto: string | undefined, ahora: 
       partes.push(`${pasada ? "la iba a hacer" : "la hace"} ${etiquetaPlan(t.plan_fecha, t.plan_hora, hoy).toLowerCase()}`);
     }
     if (t.es_evento) partes.push("evento (se cierra solo al terminar)");
+  }
+  if (t.repetir && t.status !== "hecha") {
+    const regla = leerRegla(t.repetir);
+    if (regla) partes.push(`se repite: ${describirRegla(regla).toLowerCase()}`);
   }
   if (t.priority === 1) partes.push("P1");
   if (t.status === "en_curso") {

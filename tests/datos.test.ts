@@ -8,6 +8,9 @@ import { dondeCae } from "@/lib/datos/arrastre";
 import { caeEnDia, diaDeTarea, diasDeTarea, eventoTerminado, llamadasDelDia, tareasDelDia, type RutinaConId, type SesionDelDia } from "@/lib/datos/dia";
 import { ordenEnPosicion, ordenEntre } from "@/lib/datos/orden";
 import { parsearTarea } from "@/lib/datos/parsear-tarea";
+import {
+  describirRegla, escribirRegla, filaSiguiente, leerRegla, primeraFecha, proximaFecha, proximasFechas, type Regla, type TareaRepetible,
+} from "@/lib/datos/repetir";
 import type { Tarea } from "@/lib/datos/tipos";
 
 describe("fechas", () => {
@@ -140,6 +143,26 @@ describe("alta de tarea en una línea", () => {
     expect(parsearTarea("Campamento del vie al dom", hoy).rango).toEqual({ desde: "2026-11-13", hasta: "2026-11-15" });
     expect(parsearTarea("Mudanza de hoy al jueves", hoy).rango).toEqual({ desde: "2026-11-10", hasta: "2026-11-12" });
     expect(parsearTarea("Curso 14/12 al 16/12 p2", hoy)).toMatchObject({ titulo: "Curso", priority: 2, rango: { desde: "2026-12-14", hasta: "2026-12-16" } });
+  });
+
+  it("lee que se repite: todos los días, cada N días, días de la semana, meses y años", () => {
+    expect(parsearTarea("Revisar la kombucha cada 3 días", hoy)).toEqual({
+      titulo: "Revisar la kombucha", due_date: null, priority: null, plan_hora: null, repetir: "cada:3",
+    });
+    expect(parsearTarea("Meditar todos los días", hoy).repetir).toBe("cada:1");
+    expect(parsearTarea("Meditar cada día", hoy).repetir).toBe("cada:1");
+    expect(parsearTarea("Calistenia todos los lunes", hoy)).toMatchObject({ titulo: "Calistenia", repetir: "semanal:1", due_date: null });
+    expect(parsearTarea("Calistenia todos los lun, mié y vie a las 7", hoy)).toMatchObject({
+      titulo: "Calistenia", repetir: "semanal:1,3,5", plan_hora: "07:00",
+    });
+    expect(parsearTarea("Inglés todos los martes y jueves p2", hoy)).toMatchObject({ titulo: "Inglés", repetir: "semanal:2,4", priority: 2 });
+    expect(parsearTarea("Alquiler auto todos los meses el 2", hoy).repetir).toBe("mensual:2");
+    expect(parsearTarea("Pagar la tarjeta todos los meses", hoy).repetir).toBe("mensual:10");
+    expect(parsearTarea("Renovar el dominio todos los años", hoy).repetir).toBe("anual:11-10");
+    // Sin «todos los», un día de la semana sigue siendo una fecha.
+    expect(parsearTarea("Gimnasio lunes", hoy)).toMatchObject({ due_date: "2026-11-16" });
+    expect(parsearTarea("Gimnasio lunes", hoy).repetir).toBeUndefined();
+    expect(parsearTarea("Algo cada 0 días", hoy).repetir).toBeUndefined();
   });
 
   it("dos números sin «del» no son días, y un rango imposible queda en el título", () => {
@@ -309,5 +332,90 @@ describe("dónde cae una tarjeta del Tablero", () => {
 
   it("con el teclado (sin puntero) sigue la esquina más cercana", () => {
     expect(cae(args(null)).length).toBeGreaterThan(0);
+  });
+});
+
+describe("tareas que se repiten", () => {
+  it("lee y escribe la regla, y rechaza lo que no es válido", () => {
+    expect(leerRegla("cada:3")).toEqual({ tipo: "cada", dias: 3 });
+    expect(leerRegla("semanal:5,1,3,1")).toEqual({ tipo: "semanal", dias: [1, 3, 5] });
+    expect(leerRegla("mensual:31")).toEqual({ tipo: "mensual", dia: 31 });
+    expect(leerRegla("anual:02-29")).toEqual({ tipo: "anual", mes: 2, dia: 29 });
+    for (const malo of ["cada:0", "cada:366", "cada:3x", "semanal:7", "semanal:", "mensual:32", "mensual:0", "anual:02-30", "anual:13-01", "x", "", null]) {
+      expect(leerRegla(malo)).toBeNull();
+    }
+    expect(escribirRegla({ tipo: "semanal", dias: [5, 1, 3] })).toBe("semanal:1,3,5");
+    expect(escribirRegla({ tipo: "anual", mes: 1, dia: 5 })).toBe("anual:01-05");
+  });
+
+  it("se describe para la persona", () => {
+    expect(describirRegla({ tipo: "cada", dias: 1 })).toBe("Todos los días");
+    expect(describirRegla({ tipo: "cada", dias: 3 })).toBe("Cada 3 días");
+    expect(describirRegla({ tipo: "semanal", dias: [0, 1, 3] })).toBe("Lun, mié y dom");
+    expect(describirRegla({ tipo: "semanal", dias: [4] })).toBe("Todos los jueves");
+    expect(describirRegla({ tipo: "mensual", dia: 2 })).toBe("Todos los meses el 2");
+    expect(describirRegla({ tipo: "anual", mes: 12, dia: 25 })).toBe("Todos los años el 25 de dic");
+  });
+
+  const hoy = "2026-12-18"; // viernes
+
+  it("«cada N días» cuenta desde el día en que se tildó", () => {
+    expect(proximaFecha({ tipo: "cada", dias: 3 }, "2026-12-16", hoy, "2026-12-18")).toBe("2026-12-21");
+  });
+
+  it("los días de la semana: el siguiente después de la fecha que tenía, o desde hoy si ya pasó", () => {
+    const lmv: Regla = { tipo: "semanal", dias: [1, 3, 5] };
+    // Tenía el miércoles 16 y se tildó el miércoles: la siguiente es el viernes 18.
+    expect(proximaFecha(lmv, "2026-12-16", "2026-12-16", "2026-12-16")).toBe("2026-12-18");
+    // Tenía el lunes 7 y se tildó hoy (viernes 18): no se acumulan atrasadas, toca hoy.
+    expect(proximaFecha(lmv, "2026-12-07", hoy, hoy)).toBe("2026-12-18");
+  });
+
+  it("todos los meses: el mismo día del mes siguiente, y el 31 cae en el último día de los meses cortos", () => {
+    expect(proximaFecha({ tipo: "mensual", dia: 2 }, "2026-12-02", hoy, hoy)).toBe("2027-01-02");
+    expect(proximaFecha({ tipo: "mensual", dia: 31 }, "2027-01-31", "2027-01-31", "2027-01-31")).toBe("2027-02-28");
+    expect(proximaFecha({ tipo: "mensual", dia: 31 }, "2027-02-28", "2027-02-28", "2027-02-28")).toBe("2027-03-31");
+    // Atrasada de meses: la próxima desde hoy.
+    expect(proximaFecha({ tipo: "mensual", dia: 2 }, "2026-09-02", hoy, hoy)).toBe("2027-01-02");
+  });
+
+  it("todos los años, con el 29 de febrero en los años que no lo tienen", () => {
+    expect(proximaFecha({ tipo: "anual", mes: 12, dia: 25 }, "2026-12-25", "2026-12-25", "2026-12-25")).toBe("2027-12-25");
+    expect(proximaFecha({ tipo: "anual", mes: 2, dia: 29 }, "2028-02-29", "2028-02-29", "2028-02-29")).toBe("2029-02-28");
+  });
+
+  it("el anticipo del Calendario lista las que vienen", () => {
+    expect(proximasFechas({ tipo: "mensual", dia: 2 }, "2026-12-02", "2027-03-31")).toEqual(["2027-01-02", "2027-02-02", "2027-03-02"]);
+    expect(proximasFechas({ tipo: "cada", dias: 10 }, "2026-12-18", "2027-01-10")).toEqual(["2026-12-28", "2027-01-07"]);
+    expect(proximasFechas({ tipo: "semanal", dias: [1] }, "2026-12-14", "2027-01-04")).toEqual(["2026-12-21", "2026-12-28", "2027-01-04"]);
+  });
+
+  const base: TareaRepetible = {
+    id: "t1", project_id: "p", parent_id: null, title: "Alquiler auto", description: null, priority: 2, effort_minutes: null,
+    due_date: null, due_set_by: null, plan_fecha: null, plan_hora: null, plan_hasta: null, es_evento: false, repetir: "mensual:2",
+  };
+
+  it("la siguiente corre todas las fechas lo mismo y apunta a la anterior", () => {
+    const conPlan = { ...base, plan_fecha: "2026-12-01", plan_hora: "09:00:00", due_date: "2026-12-02", due_set_by: "usuario" as const };
+    expect(filaSiguiente({ ...conPlan, repetir: "semanal:2" }, hoy, hoy)).toMatchObject({
+      // El ancla es el día en que la hacés (martes 1): la siguiente es el martes 22; todo se corre 21 días.
+      plan_fecha: "2026-12-22", plan_hora: "09:00:00", due_date: "2026-12-23", repetir: "semanal:2", repite_desde: "t1",
+    });
+    expect(filaSiguiente({ ...base, due_date: "2026-12-02" }, hoy, hoy)).toMatchObject({ due_date: "2027-01-02", plan_fecha: null });
+    // Un viaje de tres días que se repite cada año sigue durando tres días.
+    expect(filaSiguiente({ ...base, plan_fecha: "2026-12-26", plan_hasta: "2026-12-28", es_evento: true, repetir: "anual:12-26" }, "2026-12-29", "2026-12-29"))
+      .toMatchObject({ plan_fecha: "2027-12-26", plan_hasta: "2027-12-28", es_evento: true });
+    // Sin fechas, pasa a vencer el día que toca.
+    expect(filaSiguiente({ ...base, repetir: "cada:3" }, hoy, hoy)).toMatchObject({ due_date: "2026-12-21", due_set_by: "usuario" });
+    // Las subtareas y las que no se repiten no tienen siguiente.
+    expect(filaSiguiente({ ...base, parent_id: "x" }, hoy, hoy)).toBeNull();
+    expect(filaSiguiente({ ...base, repetir: null }, hoy, hoy)).toBeNull();
+  });
+
+  it("la primera fecha al empezar a repetir una sin fecha", () => {
+    expect(primeraFecha({ tipo: "semanal", dias: [5] }, hoy)).toBe(hoy);
+    expect(primeraFecha({ tipo: "semanal", dias: [1] }, hoy)).toBe("2026-12-21");
+    expect(primeraFecha({ tipo: "mensual", dia: 2 }, hoy)).toBe("2027-01-02");
+    expect(primeraFecha({ tipo: "cada", dias: 3 }, hoy)).toBe(hoy);
   });
 });

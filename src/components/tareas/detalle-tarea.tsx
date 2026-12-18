@@ -9,6 +9,7 @@ import { Dialogo } from "@/components/ui/dialogo";
 import { useDatos, type CambiosTarea } from "@/lib/datos/almacen";
 import { diferenciaDias, etiquetaFecha, horaCorta, sumarDias } from "@/lib/datos/fechas";
 import { ESTADOS_TAREA, PRIORIDADES, type EstadoTarea, type Tarea } from "@/lib/datos/tipos";
+import { CampoRepetir } from "./campo-repetir";
 import { Casilla } from "./fila-tarea";
 
 /** Diálogo único de tarea: lo abre cualquier vista con `abrirTarea(id)`. */
@@ -220,6 +221,11 @@ function Formulario({ tarea }: { tarea: Tarea }) {
           </label>
         </div>
         <p className="text-[13px] text-texto-3">{ayudaPlan(tarea, hoy)}</p>
+      </fieldset>
+
+      <fieldset className="flex flex-col gap-1.5">
+        <legend className="mb-1.5 text-[13px] font-medium text-texto-2">Repetir</legend>
+        <CampoRepetir tarea={tarea} />
       </fieldset>
 
       {tarea.status === "bloqueada" ? (

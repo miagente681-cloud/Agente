@@ -429,6 +429,22 @@ La persona avisó que el Agente no la oye en el chat de voz, ni en el teléfono 
 | Avisos | Si no se puede abrir el micrófono, la pantalla dice por qué según el error: sin permiso (y dónde habilitarlo en el iPhone), sin micrófono, u ocupado por otro programa. |
 | Recorrida | Un paso de Aspecto leía la opción marcada antes de que la tarjeta cargara su estado y fallaba en una máquina más rápida: ahora espera a que quede marcada. |
 
+## Tareas que se repiten (pedido el 18/12/2026)
+
+La persona eligió esta mejora entre varias propuestas: en su tablero hay cosas que vuelven siempre (alquiler, licencias, calistenia, revisar la kombucha) y las creaba a mano cada vez. Se le preguntó: «cada N días» se cuenta **desde el día en que se tilda**, y el Calendario muestra **de anticipo** las repeticiones que vienen.
+
+| Tema | Decisión |
+|---|---|
+| Dato nuevo | Migración 0012: `tasks.repetir`, la regla en un texto corto (`cada:3`, `semanal:1,3,5`, `mensual:2`, `anual:12-25`) validado por la base, y `tasks.repite_desde`, la tarea de la que sale (de la misma persona, y una sola siguiente por tarea). |
+| Cómo se repite | Al tildarla se crea una tarea nueva, con sus subtareas sin hacer. Cada repetición queda en el historial por separado, así los informes cuentan cada vez que se hizo. Las fechas de la nueva se corren lo mismo que el día que la marca (el que la hacés; si no, la fecha límite), así se conserva la distancia entre las dos. |
+| Próxima fecha | «Cada N días»: N días después del día en que se tildó. Días de la semana, meses y años: la siguiente después de la que tenía; si se tildó tan tarde que esa ya pasó, la próxima desde hoy (no se acumulan atrasadas). El 31 cae en el último día de los meses cortos, y el 29 de febrero en el 28 de los años que no lo tienen. |
+| Sin fecha | Una tarea sin fecha que empieza a repetirse pasa a vencer la primera vez que toca. |
+| Quién crea la siguiente | La app al tildar (también desde el Tablero o el Calendario), el Agente cuando la marca hecha (queda en los cambios y se puede deshacer) y el programador cuando cierra un evento que se repite. Si dos la tildan a la vez, la base no deja duplicarla. Destildarla no borra la siguiente. |
+| Subtareas | No se repiten solas: se copian sin hacer con su tarea (el programador, al cerrar un evento, no las copia). |
+| Dónde se ve | Detalle: «Repetir» (todos los días, cada tantos días, algunos días de la semana, todos los meses, todos los años), con cuándo aparece la siguiente. Filas y Tablero: un ícono de repetir. Calendario: las que vienen, tenues y punteadas, solo si hay lugar en la casilla, y en el panel del día «Se va a repetir». Al tildar, un aviso dice cuándo es la próxima. |
+| Alta en una línea | «todos los días», «cada 3 días», «todos los lunes», «todos los lun, mié y vie», «todos los martes y jueves», «todos los meses (el 2)», «todos los años». Sin «todos los», un día de la semana sigue siendo una fecha. |
+| Agente | Parámetro `repetir` en `crear_tarea` y `actualizar_tarea` («no» para que deje de repetirse); al marcarla hecha responde cuándo es la siguiente. Para que las definiciones sigan bajo el cupo, la descripción de los ids ya no repite «(entre corchetes)», que dicen las reglas del Agente. |
+
 ## Despliegue
 
 - **Proyecto de Vercel `miagente`** (equipo MiAgente), enlazado a `miagente681-cloud/Agente`. El repo estaba vacío: el código de la fase 1 se trajo desde `Emontone21/MiAg` con su historial.

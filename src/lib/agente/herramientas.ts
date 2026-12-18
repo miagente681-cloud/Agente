@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 import { etiquetaFecha, fechaValida, horaCorta } from "@/lib/datos/fechas";
+import { anclaDe, describirRegla, filaSiguiente, leerRegla, primeraFecha } from "@/lib/datos/repetir";
 import type { Proyecto, Tarea } from "@/lib/datos/tipos";
 import { leerBloques } from "@/lib/informes/bloques";
 import {
@@ -54,7 +55,8 @@ const fallar = (mensaje: string): never => {
 
 // --- Piezas de esquema -------------------------------------------------------
 
-const id = (que: string) => z.string().min(6).max(40).describe(`Id de ${que} (entre corchetes)`);
+// Que van entre corchetes ya lo dicen las reglas del Agente: acá no se repite (cuenta para el cupo).
+const id = (que: string) => z.string().min(6).max(40).describe(`Id de ${que}`);
 const fecha = z
   .string()
   .regex(/^\d{4}-\d{2}-\d{2}$/, "Usá el formato AAAA-MM-DD")
@@ -104,6 +106,42 @@ const decirCuando = (plan: Cuando, hoy: string) => {
 const texto = (max: number) => z.string().trim().min(1).max(max);
 /** Un evento (viaje, congreso) no se tilda: se cierra solo cuando termina su último día. */
 const evento = z.boolean().describe("Viaje, congreso: se cierra sola");
+/** Cómo se repite (ver lib/datos/repetir.ts), o «no» para que deje de repetirse. */
+const repetir = z
+  .string()
+  .refine((r) => r === "no" || leerRegla(r) !== null, "Usá cada:N, semanal:1,3,5 (0 = domingo), mensual:D, anual:MM-DD o no")
+  .describe("cada:N|semanal:0-6,…|mensual:D|anual:MM-DD|no");
+
+/**
+ * Al marcar hecha una tarea que se repite: crea la siguiente, con sus
+ * subtareas sin hacer, y la anota (deshacerla la archiva). Devuelve su día, o
+ * null si no se pudo (por ejemplo, si ya existía): eso no frena lo pedido.
+ */
+async function crearSiguiente(ctx: Contexto, anterior: Tarea): Promise<string | null> {
+  const fila = filaSiguiente(anterior, ctx.hoy, ctx.hoy);
+  if (!fila) return null;
+  const { data, error } = await ctx.sb.from("tasks").insert({ ...fila, sort_order: Date.now() / 1000 }).select().single();
+  if (error || !data) return null;
+  const nueva = data as Tarea;
+  ctx.datos.tareas.push(nueva);
+  const subtareas = ctx.datos.tareas.filter((x) => x.parent_id === anterior.id);
+  if (subtareas.length) {
+    const { data: copias } = await ctx.sb
+      .from("tasks")
+      .insert(subtareas.map((x) => ({ project_id: nueva.project_id, parent_id: nueva.id, title: x.title, priority: x.priority, sort_order: x.sort_order })))
+      .select();
+    ctx.datos.tareas.push(...((copias ?? []) as Tarea[]));
+  }
+  const cuando = anclaDe(nueva);
+  await registrar(ctx, {
+    table_name: "tasks",
+    row_id: nueva.id,
+    operation: "crear",
+    summary: `Se repite «${nueva.title}»: la próxima es ${cuando ? (cuando === ctx.hoy ? "hoy" : etiquetaFecha(cuando, ctx.hoy).toLowerCase()) : "sin fecha"}`,
+    new_values: fila,
+  });
+  return cuando;
+}
 
 export async function registrar(
   ctx: Contexto,
@@ -148,6 +186,7 @@ const vistaTarea = (t: Tarea) => ({
     ? { hacer: t.plan_fecha + (t.plan_hora ? ` ${horaCorta(t.plan_hora)}` : "") + (t.plan_hasta ? `/${t.plan_hasta}` : "") }
     : {}),
   ...(t.es_evento ? { evento: true } : {}),
+  ...(t.repetir ? { repetir: t.repetir } : {}),
   prioridad: t.priority,
   ...(t.blocked_reason ? { motivo_bloqueo: t.blocked_reason } : {}),
   ...(t.effort_minutes ? { esfuerzo_minutos: t.effort_minutes } : {}),
@@ -272,6 +311,7 @@ export const HERRAMIENTAS = {
       fecha_limite: fecha.optional(),
       hacer: cuando.optional(),
       evento: evento.optional(),
+      repetir: repetir.optional(),
       prioridad: prioridad.optional(),
       esfuerzo_minutos: z.number().int().min(1).max(100000).optional(),
       tarea_padre_id: id("la tarea madre").optional(),
@@ -282,19 +322,24 @@ export const HERRAMIENTAS = {
       if (madre?.parent_id) fallar("Las subtareas no pueden tener subtareas.");
       const plan = a.hacer ? leerCuando(a.hacer) : null;
       if (a.evento && !plan) fallar("Un evento necesita sus días: mandá «hacer».");
+      const regla = a.repetir && a.repetir !== "no" ? leerRegla(a.repetir) : null;
+      if (regla && madre) fallar("Las subtareas no se repiten: se copian con su tarea.");
+      // Una que se repite y no tiene fecha vence la primera vez que toca.
+      const primera = regla && !plan && !a.fecha_limite ? primeraFecha(regla, ctx.hoy) : null;
       const fila = {
         project_id: madre?.project_id ?? p.id,
         parent_id: madre?.id ?? null,
         title: a.titulo,
         description: a.descripcion ?? null,
-        due_date: a.fecha_limite ?? null,
-        due_set_by: a.fecha_limite ? "agente" : null,
+        due_date: a.fecha_limite ?? primera,
+        due_set_by: a.fecha_limite || primera ? "agente" : null,
         priority: a.prioridad ?? 2,
         effort_minutes: a.esfuerzo_minutos ?? null,
         plan_fecha: plan?.fecha ?? null,
         plan_hora: plan?.hora ?? null,
         plan_hasta: plan?.hasta ?? null,
         es_evento: Boolean(a.evento && plan),
+        repetir: regla ? a.repetir : null,
         sort_order: Date.now() / 1000,
       };
       const t = await escribir<Tarea>(ctx.sb.from("tasks").insert(fila).select().single());
@@ -306,7 +351,8 @@ export const HERRAMIENTAS = {
         summary:
           (madre ? `Nueva subtarea de «${madre.title}»: «${t.title}»` : `Nueva tarea en ${p.name}: «${t.title}»`) +
           (t.due_date ? ` (para ${etiquetaFecha(t.due_date, ctx.hoy).toLowerCase()})` : "") +
-          (plan ? `, ${fila.es_evento ? "evento" : "la hacés"} ${decirCuando(plan, ctx.hoy)}` : ""),
+          (plan ? `, ${fila.es_evento ? "evento" : "la hacés"} ${decirCuando(plan, ctx.hoy)}` : "") +
+          (regla ? `, se repite: ${describirRegla(regla).toLowerCase()}` : ""),
         new_values: fila,
       });
       return { ok: true, id: corto(t.id) };
@@ -321,6 +367,7 @@ export const HERRAMIENTAS = {
       fecha_limite: fechaOpcional.optional(),
       hacer: z.union([cuando, z.literal("ninguna")]).optional(),
       evento: evento.optional(),
+      repetir: repetir.optional(),
       prioridad: prioridad.optional(),
       motivo_bloqueo: texto(300).optional().describe("Qué la traba (si está bloqueada)"),
       titulo: texto(300).optional(),
@@ -370,6 +417,21 @@ export const HERRAMIENTAS = {
         cambios.es_evento = a.evento;
         partes.push(a.evento ? "es un evento (se cierra solo al terminar)" : "ya no es un evento");
       }
+      if (a.repetir !== undefined) {
+        const regla = a.repetir === "no" ? null : leerRegla(a.repetir);
+        const nueva = regla ? a.repetir : null;
+        if (nueva !== t.repetir) {
+          if (regla && t.parent_id) fallar("Las subtareas no se repiten: se copian con su tarea.");
+          cambios.repetir = nueva;
+          partes.push(regla ? `se repite: ${describirRegla(regla).toLowerCase()}` : "ya no se repite");
+          // Sin ninguna fecha, vence la primera vez que toca.
+          const conFecha = (cambios.plan_fecha !== undefined ? cambios.plan_fecha : t.plan_fecha) ?? (cambios.due_date !== undefined ? cambios.due_date : t.due_date);
+          if (regla && !conFecha) {
+            cambios.due_date = primeraFecha(regla, ctx.hoy);
+            cambios.due_set_by = "agente";
+          }
+        }
+      }
       if (a.prioridad && a.prioridad !== t.priority) {
         cambios.priority = a.prioridad;
         partes.push(`prioridad P${a.prioridad}`);
@@ -392,6 +454,7 @@ export const HERRAMIENTAS = {
       const antes = Object.fromEntries(
         [...Object.keys(cambios), "status", "blocked_reason", "completed_at"].map((k) => [k, t[k as keyof Tarea]]),
       );
+      const recienHecha = cambios.status === "hecha";
       const nueva = await escribir<Tarea>(ctx.sb.from("tasks").update(cambios).eq("id", t.id).select().single());
       Object.assign(t, nueva);
       await registrar(ctx, {
@@ -402,7 +465,9 @@ export const HERRAMIENTAS = {
         old_values: antes,
         new_values: cambios,
       });
-      return { ok: true };
+      // Se repite: aparece la siguiente, y el Agente puede decir cuándo.
+      const siguiente = recienHecha && t.repetir ? await crearSiguiente(ctx, t) : null;
+      return siguiente ? { ok: true, siguiente } : { ok: true };
     },
   }),
 

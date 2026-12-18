@@ -370,6 +370,15 @@ describe("el programador, minuto a minuto", () => {
     expect(tarea(pintar.id).status).toBe("pendiente");
     expect(await tick("2026-11-10T03:11:00Z")).toMatchObject({ eventos: 0 }); // no lo repite
   });
+
+  it("un evento que se repite deja creado el siguiente al cerrarse", async () => {
+    const feria = servidor.sembrar("tasks", {
+      project_id: "p", title: "Feria del libro", plan_fecha: "2026-11-07", plan_hasta: "2026-11-09", es_evento: true, repetir: "anual:11-07",
+    });
+    expect(await tick("2026-11-10T03:10:00Z")).toMatchObject({ eventos: 1 });
+    const siguiente = servidor.estado().tasks.find((t) => t.repite_desde === feria.id);
+    expect(siguiente).toMatchObject({ title: "Feria del libro", plan_fecha: "2027-11-07", plan_hasta: "2027-11-09", es_evento: true, status: "pendiente" });
+  });
 });
 
 describe("tareas con hora", () => {

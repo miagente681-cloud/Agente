@@ -1,8 +1,9 @@
 "use client";
 
-import { Check, Clock, ListTree, OctagonAlert, Sparkles } from "lucide-react";
+import { Check, Clock, ListTree, OctagonAlert, Repeat, Sparkles } from "lucide-react";
 import { useDatos } from "@/lib/datos/almacen";
 import { etiquetaFecha, etiquetaPlan, etiquetaRango } from "@/lib/datos/fechas";
+import { describirRegla, leerRegla } from "@/lib/datos/repetir";
 import type { Tarea } from "@/lib/datos/tipos";
 
 /** Casilla redonda para marcar una tarea como hecha. Área táctil de 44px. */
@@ -103,6 +104,19 @@ export function MarcaPlan({ tarea, hoy }: { tarea: Tarea; hoy: string }) {
   );
 }
 
+/** Un ícono en las que se repiten; el lector de pantalla dice cómo. */
+export function MarcaRepetir({ tarea }: { tarea: Tarea }) {
+  const regla = leerRegla(tarea.repetir);
+  if (!regla || tarea.status === "hecha") return null;
+  const texto = describirRegla(regla);
+  return (
+    <span className="inline-flex text-texto-3" title={`Se repite: ${texto.toLowerCase()}`}>
+      <Repeat size={12} aria-hidden />
+      <span className="sr-only">Se repite: {texto.toLowerCase()}</span>
+    </span>
+  );
+}
+
 /** Cuenta de subtareas "2/5", o nada si no tiene. */
 export function useSubtareas(id: string) {
   const { tareas } = useDatos();
@@ -164,6 +178,7 @@ export function FilaTarea({
         {tarea.status === "en_curso" ? <span className="text-xs text-info">En curso</span> : null}
         <CuentaSubtareas id={tarea.id} />
         <MarcaPrioridad prioridad={tarea.priority} />
+        <MarcaRepetir tarea={tarea} />
         <MarcaPlan tarea={tarea} hoy={hoy} />
         <FechaLimite tarea={tarea} hoy={hoy} />
       </div>

@@ -6,11 +6,13 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
 import { supabaseBrowser } from "@/lib/supabase/client";
-import { hoyEnZona } from "./fechas";
+import { etiquetaFecha, hoyEnZona } from "./fechas";
+import { anclaDe, filaSiguiente } from "./repetir";
 import type { Area, Proyecto, Tarea } from "./tipos";
 
 /**
@@ -27,18 +29,18 @@ const COLUMNAS_PROYECTO =
   "id,area_id,name,goal,description,status,priority,due_date,sort_order,created_at";
 export const COLUMNAS_TAREA =
   "id,project_id,parent_id,title,description,status,priority,due_date,due_set_by," +
-  "effort_minutes,blocked_reason,plan_fecha,plan_hora,plan_hasta,es_evento,sort_order,completed_at,status_changed_at,archived_at,created_at";
+  "effort_minutes,blocked_reason,plan_fecha,plan_hora,plan_hasta,es_evento,repetir,repite_desde,sort_order,completed_at,status_changed_at,archived_at,created_at";
 
 export type Filtro = { areaId: string | null; proyectoId: string | null };
 type Aviso = { id: number; texto: string; accion?: { nombre: string; hacer: () => void } };
 
 export type NuevaTarea = Pick<Tarea, "project_id" | "title"> &
-  Partial<Pick<Tarea, "parent_id" | "status" | "priority" | "due_date" | "plan_fecha" | "plan_hora" | "plan_hasta" | "es_evento" | "sort_order">>;
+  Partial<Pick<Tarea, "parent_id" | "status" | "priority" | "due_date" | "plan_fecha" | "plan_hora" | "plan_hasta" | "es_evento" | "repetir" | "repite_desde" | "sort_order">>;
 export type CambiosTarea = Partial<
   Pick<
     Tarea,
     | "project_id" | "title" | "description" | "status" | "priority" | "due_date"
-    | "effort_minutes" | "blocked_reason" | "plan_fecha" | "plan_hora" | "plan_hasta" | "es_evento" | "sort_order"
+    | "effort_minutes" | "blocked_reason" | "plan_fecha" | "plan_hora" | "plan_hasta" | "es_evento" | "repetir" | "sort_order"
   >
 >;
 export type NuevoProyecto = Pick<Proyecto, "name"> &
@@ -169,6 +171,11 @@ export function ProveedorDatos({ children }: { children: ReactNode }) {
   }, [recargar]);
 
   const hoy = useMemo(() => hoyEnZona(zona, ahora), [zona, ahora]);
+  // Lo último que se ve, para los callbacks (que no se rehacen en cada cambio).
+  const vistas = useRef({ tareas, hoy });
+  useEffect(() => {
+    vistas.current = { tareas, hoy };
+  }, [tareas, hoy]);
 
   const avisar = useCallback((texto: string, accion?: Aviso["accion"]) => {
     const id = Date.now() + Math.random();
@@ -290,6 +297,8 @@ export function ProveedorDatos({ children }: { children: ReactNode }) {
         plan_hora: null,
         plan_hasta: null,
         es_evento: false,
+        repetir: null,
+        repite_desde: null,
         // Las nuevas van al final: el tiempo siempre crece.
         sort_order: Date.now() / 1000,
         archived_at: null,
@@ -310,8 +319,73 @@ export function ProveedorDatos({ children }: { children: ReactNode }) {
     [confirmar],
   );
 
+  /**
+   * Al tildar una tarea que se repite, crea la siguiente con sus subtareas sin
+   * hacer. Si ya existe (la creó otro dispositivo o el Agente), la base no deja
+   * duplicarla y se vuelve a leer todo, sin avisar error.
+   */
+  const crearSiguiente = useCallback(
+    async (anterior: Tarea) => {
+      const { tareas: actuales, hoy: dia } = vistas.current;
+      const fila = filaSiguiente(anterior, dia, dia);
+      if (!fila || actuales.some((t) => t.repite_desde === anterior.id)) return;
+      const instante = new Date().toISOString();
+      const nueva: Tarea = {
+        ...fila,
+        id: crypto.randomUUID(),
+        parent_id: null,
+        status: "pendiente",
+        blocked_reason: null,
+        sort_order: Date.now() / 1000,
+        completed_at: null,
+        archived_at: null,
+        created_at: instante,
+        status_changed_at: instante,
+      };
+      const subtareas: Tarea[] = actuales
+        .filter((t) => t.parent_id === anterior.id)
+        .map((t, i) => ({
+          ...nueva,
+          id: crypto.randomUUID(),
+          parent_id: nueva.id,
+          title: t.title,
+          description: t.description,
+          priority: t.priority,
+          effort_minutes: t.effort_minutes,
+          due_date: null,
+          due_set_by: null,
+          plan_fecha: null,
+          plan_hora: null,
+          plan_hasta: null,
+          es_evento: false,
+          repetir: null,
+          repite_desde: null,
+          sort_order: t.sort_order ?? i,
+        }));
+      setTareas((l) => [...l, nueva, ...subtareas]);
+      const sinControl = (t: Tarea) => {
+        const { created_at: _c, status_changed_at: _s, completed_at: _d, archived_at: _a, ...resto } = t;
+        void [_c, _s, _d, _a];
+        return resto;
+      };
+      const sb = supabaseBrowser();
+      const { error } = await sb.from("tasks").insert(sinControl(nueva));
+      if (error) {
+        // 23505: ya había una siguiente. Cualquier otro error, se avisa.
+        if ((error as { code?: string }).code !== "23505") avisar("No se pudo crear la siguiente repetición. Revisá la conexión.");
+        await recargar();
+        return;
+      }
+      if (subtareas.length) await confirmar(sb.from("tasks").insert(subtareas.map(sinControl)));
+      const cuando = anclaDe(nueva);
+      if (cuando) avisar(`«${nueva.title}» se repite: la próxima es ${cuando === dia ? "hoy" : etiquetaFecha(cuando, dia).toLowerCase()}.`);
+    },
+    [avisar, confirmar, recargar],
+  );
+
   const editarTarea = useCallback(
     async (id: string, cambios: CambiosTarea) => {
+      const anterior = vistas.current.tareas.find((t) => t.id === id);
       const fila: Partial<Tarea> = { ...cambios };
       if ("due_date" in cambios) fila.due_set_by = cambios.due_date ? "usuario" : null;
       const instante = new Date().toISOString();
@@ -331,14 +405,23 @@ export function ProveedorDatos({ children }: { children: ReactNode }) {
         }),
       );
       const supabase = supabaseBrowser();
-      await confirmar(supabase.from("tasks").update(fila).eq("id", id));
+      const { error } = await supabase.from("tasks").update(fila).eq("id", id);
+      if (error) {
+        avisar("No se pudo guardar el cambio. Revisá la conexión.");
+        await recargar();
+        return;
+      }
       if (cambios.project_id) {
         await confirmar(
           supabase.from("tasks").update({ project_id: cambios.project_id }).eq("parent_id", id),
         );
       }
+      // Recién tildada y se repite: aparece la siguiente.
+      if (anterior && anterior.status !== "hecha" && cambios.status === "hecha" && anterior.repetir) {
+        await crearSiguiente({ ...anterior, ...fila } as Tarea);
+      }
     },
-    [confirmar],
+    [avisar, confirmar, crearSiguiente, recargar],
   );
 
   const restaurarTarea = useCallback(

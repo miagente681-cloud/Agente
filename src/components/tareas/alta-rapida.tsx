@@ -7,6 +7,7 @@ import { Entrada, Selector } from "@/components/ui/campo";
 import { useDatos } from "@/lib/datos/almacen";
 import { etiquetaFecha } from "@/lib/datos/fechas";
 import { parsearTarea } from "@/lib/datos/parsear-tarea";
+import { describirRegla, leerRegla, primeraFecha } from "@/lib/datos/repetir";
 import type { EstadoTarea } from "@/lib/datos/tipos";
 
 const CLAVE_ULTIMO = "miagente:ultimo-proyecto";
@@ -62,15 +63,22 @@ export function AltaRapida({
 
   const leida = parsearTarea(texto, hoy);
   const rango = leida.rango ?? null;
-  // Una tarea de varios días no toma la fecha de la vista como fecha límite.
-  const fecha = leida.due_date ?? (rango ? null : (fechaFija ?? null));
-  // Con hora, se hace ese día (el de la fecha que escribiste, el de la vista, o hoy); con varios días, desde el primero.
-  const planFecha = rango ? rango.desde : leida.plan_hora ? (fecha ?? hoy) : null;
+  const regla = leerRegla(leida.repetir);
+  // Si se repite y no escribiste fecha, empieza la primera vez que toca.
+  const primera = regla && !leida.due_date && !rango ? primeraFecha(regla, hoy) : null;
+  // Una tarea de varios días, o que se repite, no toma la fecha de la vista como fecha límite.
+  const fecha = leida.due_date ?? (rango || primera ? null : (fechaFija ?? null));
+  // Con hora, se hace ese día (el de la fecha que escribiste, el primero que toca, el de la vista, o hoy);
+  // con varios días, desde el primero.
+  const planFecha = rango ? rango.desde : leida.plan_hora ? (fecha ?? primera ?? hoy) : null;
+  // Que se repite, sin hora ni fecha: vence la primera vez que toca.
+  const vence = fecha ?? (primera && !planFecha ? primera : null);
   const dia = (f: string) => (f === hoy ? "hoy" : etiquetaFecha(f, hoy).toLowerCase());
   const pista = [
     leida.due_date ? `Vence ${etiquetaFecha(leida.due_date, hoy).toLowerCase()}` : null,
     rango ? `Del ${dia(rango.desde)} al ${dia(rango.hasta)}${leida.plan_hora ? `, desde las ${leida.plan_hora}` : ""}` : null,
     !rango && leida.plan_hora && planFecha ? `La hacés ${dia(planFecha)} a las ${leida.plan_hora}` : null,
+    regla ? `${describirRegla(regla)}${primera && !planFecha ? `, la primera ${dia(primera)}` : ""}` : null,
     leida.priority ? `Prioridad P${leida.priority}` : null,
   ].filter(Boolean);
 
@@ -80,8 +88,9 @@ export function AltaRapida({
     void crearTarea({
       project_id: proyectoId,
       title: leida.titulo.slice(0, 300),
-      due_date: fecha,
+      due_date: vence,
       ...(planFecha ? { plan_fecha: planFecha, plan_hora: leida.plan_hora, plan_hasta: rango?.hasta ?? null } : {}),
+      ...(regla ? { repetir: leida.repetir } : {}),
       ...(leida.priority ? { priority: leida.priority } : {}),
       ...(estado ? { status: estado } : {}),
     });
@@ -140,7 +149,7 @@ export function AltaRapida({
       ) : texto.trim() ? (
         // La ayuda aparece recién al escribir, para no ocupar lugar siempre.
         <p className="pl-4 text-xs text-texto-3">
-          Enter para agregar. Podés terminar con: mañana, vie, 14/11, del 10 al 12, p1
+          Enter para agregar. Podés terminar con: mañana, vie, 14/11, del 10 al 12, todos los lunes, p1
         </p>
       ) : null}
     </form>
